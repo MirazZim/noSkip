@@ -103,12 +103,28 @@ export default {
           "from": { transform: "translateX(-100%)" },
           "to":   { transform: "translateX(300%)"  },
         },
+        // Pomodoro: the glow behind a running timer, and a ringing kitchen timer's rattle
+        breathe: {
+          "0%, 100%": { opacity: "0.55", transform: "scale(0.94)" },
+          "50%":      { opacity: "1",    transform: "scale(1.06)" },
+        },
+        "timer-ring": {
+          "0%, 60%, 100%": { transform: "rotate(0deg)" },
+          "8%":  { transform: "rotate(-8deg)" },
+          "16%": { transform: "rotate(7deg)"  },
+          "24%": { transform: "rotate(-6deg)" },
+          "32%": { transform: "rotate(5deg)"  },
+          "40%": { transform: "rotate(-3deg)" },
+          "48%": { transform: "rotate(2deg)"  },
+        },
       },
       animation: {
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up":   "accordion-up 0.2s ease-out",
         "pill-morph":     "pill-morph 0.35s cubic-bezier(0.34,1.56,0.64,1) forwards",
         "pill-shine":     "pill-shine 0.7s ease 0.05s forwards",
+        breathe:          "breathe 4.5s ease-in-out infinite",
+        "timer-ring":     "timer-ring 1.1s ease-in-out infinite",
       },
     },
   },

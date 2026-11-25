@@ -6,6 +6,7 @@ import { buildPile, formatFocusTime, pileSummary } from "@/lib/tomatoPile";
 import { PileWorld } from "./pileWorld";
 import { drawPile } from "./tomatoArt";
 import { useTilt } from "./useTilt";
+import { MiniTomato } from "./MiniTomato";
 
 const reducedMotion = () => !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
@@ -68,7 +69,8 @@ export function TomatoPile({ className, deferred = false }: {
     const fit = () => {
       // Layout size, not getBoundingClientRect: this side mounts while the card
       // is turned edge-on mid-flip, when its on-screen width is about zero.
-      const width = wrap.clientWidth, height = wrap.clientHeight;
+      // The canvas is inset from the tray's sides, clear of the card's rounded corners.
+      const width = canvas.clientWidth, height = canvas.clientHeight;
       if (!width || !height) return;
       dpr = Math.min(3, window.devicePixelRatio || 1);
       canvas.width = Math.round(width * dpr);
@@ -98,9 +100,9 @@ export function TomatoPile({ className, deferred = false }: {
 
   // Tap to make them hop; press and drag to push them around.
   const local = (e: PointerEvent) => {
-    const wrap = wrapRef.current!, r = wrap.getBoundingClientRect();
+    const canvas = canvasRef.current!, r = canvas.getBoundingClientRect();
     // The card scales up a touch on hover; map screen pixels back to the pile's own.
-    const sx = r.width ? wrap.clientWidth / r.width : 1, sy = r.height ? wrap.clientHeight / r.height : 1;
+    const sx = r.width ? canvas.clientWidth / r.width : 1, sy = r.height ? canvas.clientHeight / r.height : 1;
     return { x: (e.clientX - r.left) * sx, y: (e.clientY - r.top) * sy };
   };
   const onDown = (e: PointerEvent<HTMLDivElement>) => {
@@ -128,44 +130,59 @@ export function TomatoPile({ className, deferred = false }: {
       onKeyDown={(e) => e.stopPropagation()}
     >
       {/* The week in words, above the pile so tomatoes never cover it */}
-      {summary.count > 0 && (
-        <div className="flex min-h-[24px] items-center justify-between gap-2 px-4">
-          <p className="text-[11px] font-medium text-muted-foreground tabular-nums">
-            This week · <span className="text-foreground">{summary.count}</span> 🍅 · {formatFocusTime(summary.minutes)}
-            {summary.sets > 0 && <> · {summary.sets} {summary.sets === 1 ? "set" : "sets"}</>}
-          </p>
-          {tilt.needsPermission && (
-            <button
-              type="button"
-              onClick={() => void tilt.request()}
-              className="flex shrink-0 items-center gap-1 rounded-full bg-foreground/[0.08] px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
-            >
-              <Smartphone className="h-3 w-3" /> Tilt to roll
-            </button>
+      <div className="flex min-h-[26px] items-center justify-between gap-2 px-4 pb-1">
+        <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
+          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.16em]">This week</span>
+          {summary.count > 0 && (
+            <>
+              <span className="h-3 w-px shrink-0 bg-foreground/15" />
+              <MiniTomato size={13} className="shrink-0" />
+              <span className="truncate tabular-nums">
+                <span className="font-semibold text-foreground">{summary.count}</span> {summary.count === 1 ? "Pomodoro" : "Pomodoros"}
+                {" · "}{formatFocusTime(summary.minutes)} focused
+                {summary.sets > 0 && <> · <span className="font-semibold text-foreground">{summary.sets}</span> {summary.sets === 1 ? "set" : "sets"}</>}
+              </span>
+            </>
           )}
         </div>
-      )}
+        {tilt.needsPermission && summary.count > 0 && (
+          <button
+            type="button"
+            onClick={() => void tilt.request()}
+            className="flex shrink-0 items-center gap-1 rounded-full bg-foreground/[0.07] px-2 py-0.5 text-[11px] font-medium text-muted-foreground ring-1 ring-inset ring-foreground/[0.08] transition-colors hover:text-foreground"
+          >
+            <Smartphone className="h-3 w-3" /> Tilt to roll
+          </button>
+        )}
+      </div>
 
       <div
         ref={wrapRef}
         role="img"
         aria-label={label}
-        className="relative overflow-hidden bg-gradient-to-b from-transparent to-foreground/[0.05]"
-        style={{ height: pileHeight(pile), touchAction: "pan-y" }}   // a vertical swipe still scrolls the page
+        className="relative overflow-hidden"
+        style={{
+          height: pileHeight(pile),
+          touchAction: "pan-y",   // a vertical swipe still scrolls the page
+          // Warm light pooling under the pile, over a faint floor.
+          background: "radial-gradient(90% 120% at 50% 120%, rgba(255, 99, 71, 0.16), transparent 62%), linear-gradient(to bottom, transparent, hsl(var(--foreground) / 0.045))",
+        }}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerCancel={onUp}
         onPointerLeave={onUp}
       >
+        <span className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-foreground/15 to-transparent" />
         <canvas
           ref={canvasRef}
-          className={cn("absolute inset-0 h-full w-full transition-opacity duration-300", shown ? "opacity-100" : "opacity-0")}
+          className={cn("absolute inset-y-0 left-3.5 right-3.5 h-full transition-opacity duration-300", shown ? "opacity-100" : "opacity-0")}
           aria-hidden="true"
         />
         {ready && summary.count === 0 && (
-          <p className="pointer-events-none absolute inset-0 flex items-center justify-center px-6 text-center text-[12px] text-muted-foreground">
-            Finish a focus session to drop your first tomato here.
+          <p className="pointer-events-none absolute inset-0 flex items-center justify-center gap-1.5 px-6 text-center text-[12px] text-muted-foreground">
+            <MiniTomato size={14} state="todo" className="shrink-0 text-foreground" />
+            Finish a focus session and your first tomato lands here.
           </p>
         )}
       </div>

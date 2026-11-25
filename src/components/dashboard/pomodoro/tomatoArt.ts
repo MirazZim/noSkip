@@ -181,6 +181,26 @@ function drawFace(ctx: CanvasRenderingContext2D, R: number, face: Face) {
   }
 }
 
+let shadowCanvas: HTMLCanvasElement | null = null;
+
+/** A soft dark blob, stretched into an ellipse under each tomato. */
+function shadowSprite() {
+  if (shadowCanvas) return shadowCanvas;
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const ctx = c.getContext("2d");
+  if (ctx) {
+    const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, "rgba(0, 0, 0, 0.55)");
+    g.addColorStop(0.55, "rgba(0, 0, 0, 0.22)");
+    g.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+  shadowCanvas = c;
+  return c;
+}
+
 /** Paint the world. `ctx` is sized in device pixels; drawing happens in CSS pixels. */
 export function drawPile(ctx: CanvasRenderingContext2D, world: PileWorld, dpr: number) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -191,6 +211,21 @@ export function drawPile(ctx: CanvasRenderingContext2D, world: PileWorld, dpr: n
   const down = g > 0.05 ? Math.atan2(-world.gx / g, world.gy / g) : 0;
 
   const blend = world.blend;
+
+  // Soft contact shadows first, cast the way gravity pulls, so the tomatoes sit on something.
+  const shade = shadowSprite();
+  const ux = g > 0.05 ? world.gx / g : 0, uy = g > 0.05 ? world.gy / g : 1;
+  for (const b of world.bodies) {
+    const at = drawnAt(b, blend);
+    ctx.save();
+    ctx.globalAlpha = 0.55 * b.alpha;
+    ctx.translate(at.x + ux * b.r * 0.82, at.y + uy * b.r * 0.82);
+    ctx.rotate(down);
+    ctx.drawImage(shade, -b.r * 1.05, -b.r * 0.34, b.r * 2.1, b.r * 0.68);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+
   for (const b of world.bodies) {
     const { canvas, radius } = sprite(b.look, b.size > 1);
     const k = b.r / radius;
