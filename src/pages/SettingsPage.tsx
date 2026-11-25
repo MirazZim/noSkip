@@ -15,6 +15,7 @@ import { SmsImportSettings } from "@/components/expenses/SmsImportSettings";
 import { LinkedAccounts } from "@/components/auth/LinkedAccounts";
 import { ProfileHeader } from "@/components/settings/ProfileHeader";
 import { WeatherCitySetting } from "@/components/settings/WeatherCitySetting";
+import { PomodoroSettings } from "@/components/settings/PomodoroSettings";
 import { SettingsGroup, SettingsRow, SettingsSection } from "@/components/settings/SettingsSection";
 
 const TABS = [
@@ -183,29 +184,39 @@ function GeneralTab() {
   };
 
   return (
-    <SettingsSection id="general" title="General">
-      <SettingsGroup>
-        <SettingsRow
-          icon={<Coins className="h-4 w-4" />}
-          title="Display currency"
-          description="Used for every amount across NoSkip."
-        >
-          <Select value={currency} onValueChange={handleCurrencyChange}>
-            <SelectTrigger className="w-full rounded-xl sm:w-[220px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {CURRENCIES.map((c) => (
-                <SelectItem key={c.code} value={c.code}>
-                  {c.symbol} — {c.name} ({c.code})
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </SettingsRow>
-        <WeatherCitySetting />
-      </SettingsGroup>
-    </SettingsSection>
+    <div className="space-y-5">
+      <SettingsSection id="general" title="General">
+        <SettingsGroup>
+          <SettingsRow
+            icon={<Coins className="h-4 w-4" />}
+            title="Display currency"
+            description="Used for every amount across NoSkip."
+          >
+            <Select value={currency} onValueChange={handleCurrencyChange}>
+              <SelectTrigger className="w-full rounded-xl sm:w-[220px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {CURRENCIES.map((c) => (
+                  <SelectItem key={c.code} value={c.code}>
+                    {c.symbol} — {c.name} ({c.code})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </SettingsRow>
+          <WeatherCitySetting />
+        </SettingsGroup>
+      </SettingsSection>
+  
+      <SettingsSection
+        id="pomodoro"
+        title="Pomodoro"
+        description="Tap the Life Score card on the dashboard to flip it to the timer. Saved on this device; changes apply from the next session."
+      >
+        <PomodoroSettings />
+      </SettingsSection>
+    </div>
   );
 }
 

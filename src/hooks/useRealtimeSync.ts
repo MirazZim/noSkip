@@ -14,6 +14,7 @@ const TABLE_KEYS: Record<string, string[][]> = {
   savings: [["savings"]],
   custom_categories: [["custom-categories"]],
   profiles: [["profile"]],
+  pomodoro_sessions: [["pomodoro-sessions"]],   // a tomato from another device drops into this pile
 };
 
 /** Keeps the cache in sync with changes made elsewhere (phone, another tab, SMS import). Mount once. */

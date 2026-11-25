@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { ReviewQueueLauncher } from "@/components/expenses/ReviewQueueLauncher";
+import { PomodoroAlarm } from "@/components/PomodoroAlarm";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
 
 const navItems = [
@@ -319,6 +320,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
       )}>
         <div className={cn("mx-auto", isWidePage ? "max-w-7xl" : "max-w-4xl")}>
           <ReviewQueueLauncher />
+          <PomodoroAlarm />
           {children}
         </div>
       </main>

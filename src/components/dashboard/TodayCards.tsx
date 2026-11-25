@@ -1,8 +1,12 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Widget } from "@/components/dashboard/Widget";
+import { PomodoroFace, PomodoroHint } from "@/components/dashboard/pomodoro/PomodoroFace";
 import { MAC, PRIMARY } from "@/lib/macColors";
 import { cn } from "@/lib/utils";
 import { lifeTier, type LifeScore } from "@/lib/lifeScore";
+import { isRunning } from "@/lib/pomodoro";
+import { usePomodoro } from "@/hooks/usePomodoro";
 
 // ─── LIFE SCORE ───────────────────────────────────────────────────────────────
 // A double ring (habits outside, spending inside), the tier in words, one line
@@ -14,13 +18,14 @@ const TIER_COLORS = [MAC.red, MAC.orange, PRIMARY, MAC.green];   // by tier inde
 
 export interface ScoreDay { date: string; label: string; total: number }
 
-/** Eases towards `target`; later changes animate from wherever it currently is. */
-function useCountUp(target: number, ms = 800) {
-  const [value, setValue] = useState(0);
-  const current = useRef(0);
+/** Eases towards `target`; later changes animate from wherever it currently is. `instant` starts at the target. */
+function useCountUp(target: number, ms = 800, instant = false) {
+  const [value, setValue] = useState(instant ? target : 0);
+  const current = useRef(instant ? target : 0);
   useEffect(() => {
     const start = performance.now();
     const from = current.current;
+    if (from === target) return;   // nothing to animate (no per-frame re-renders)
     let raf = 0;
     const tick = (t: number) => {
       const k = Math.min(1, (t - start) / ms);
@@ -35,9 +40,9 @@ function useCountUp(target: number, ms = 800) {
   return value;
 }
 
-/** False on the first frame, then true — lets the rings and bars grow in. */
-function useGrown() {
-  const [grown, setGrown] = useState(false);
+/** False on the first frame, then true — lets the rings and bars grow in. `instant` skips that. */
+function useGrown(instant = false) {
+  const [grown, setGrown] = useState(instant);
   useEffect(() => {
     const id = requestAnimationFrame(() => setGrown(true));
     return () => cancelAnimationFrame(id);
@@ -45,20 +50,89 @@ function useGrown() {
   return grown;
 }
 
+const FLIP_MS = 200;   // each half of the turn
+
+/** The Life Score card; tapping it turns it over to the Pomodoro timer and back. */
 export function LifeScoreCard({ score, history, delay = 0 }: {
   score: LifeScore;      // today
   history: ScoreDay[];   // the last 7 days, oldest first, ending today
   delay?: number;
 }) {
-  const grown = useGrown();
-  const shown = useCountUp(score.total);
+  const { state, ringing } = usePomodoro();
+  // A running or ringing timer opens on the Pomodoro side.
+  const [face, setFace] = useState<"score" | "pomodoro">(() => (isRunning(state) || ringing ? "pomodoro" : "score"));
+  const [flipping, setFlipping] = useState(false);
+  const [flipped, setFlipped] = useState(false);   // after the first turn, faces appear without their intro animation
+  const turnRef = useRef<HTMLDivElement>(null);
+  const turning = useRef(false);
+
+  // Turn edge-on, swap faces, then come in from the other side. (Turning one
+  // element avoids backface-visibility, which breaks with backdrop blur.)
+  // The rotation runs on the compositor (Web Animations), so it stays smooth
+  // while React swaps the faces; heavy work on the new face waits until the
+  // turn is over (see `flipping`).
+  const flip = async () => {
+    if (turning.current) return;
+    const other = face === "score" ? "pomodoro" : "score";
+    const el = turnRef.current;
+    if (!el?.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      setFlipped(true);
+      setFace(other);
+      return;
+    }
+    turning.current = true;
+    setFlipping(true);
+    try {
+      const out = el.animate([{ transform: "rotateY(0deg)" }, { transform: "rotateY(90deg)" }],
+        { duration: FLIP_MS, easing: "cubic-bezier(0.55, 0, 1, 0.45)", fill: "forwards" });
+      await out.finished;
+      flushSync(() => { setFlipped(true); setFace(other); });
+      const back = el.animate([{ transform: "rotateY(-90deg)" }, { transform: "rotateY(0deg)" }],
+        { duration: FLIP_MS, easing: "cubic-bezier(0, 0.55, 0.45, 1)" });
+      out.cancel();
+      await back.finished;
+    } catch {
+      /* cancelled: the card unmounted mid-turn */
+    } finally {
+      turning.current = false;
+      setFlipping(false);
+    }
+  };
+
+  // When the alarm goes off, turn to the timer so the stop button and the rest idea are right there.
+  const flipRef = useRef(flip);
+  flipRef.current = flip;
+  useEffect(() => {
+    if (ringing && face === "score") flipRef.current();
+  }, [ringing, face]);
+
+  return (
+    // The timer side takes its own height instead of stretching to match the Spending card beside it.
+    <div className={cn("col-span-2", face === "pomodoro" && "self-start")} style={{ perspective: 1200 }}>
+      <div ref={turnRef} className="h-full" style={flipping ? { willChange: "transform" } : undefined}>
+        {/* A live backdrop blur would be recomputed every frame of the turn: swap it for a solid card meanwhile. */}
+        <Widget className={cn("h-full min-h-[158px]", flipping && "bg-card backdrop-blur-none")} delay={delay} onClick={() => void flip()}>
+          {face === "score"
+            ? <ScoreFace score={score} history={history} intro={!flipped} />
+            : <PomodoroFace pileDeferred={flipping} />}
+        </Widget>
+      </div>
+    </div>
+  );
+}
+
+function ScoreFace({ score, history, intro }: { score: LifeScore; history: ScoreDay[]; intro: boolean }) {
+  // The count-up and growing rings play when the dashboard opens, not on every flip back.
+  const grown = useGrown(!intro);
+  const shown = useCountUp(score.total, 800, !intro);
   const tier = lifeTier(score.total);
   const color = TIER_COLORS[tier.index];
   const yesterday = history.length >= 2 ? history[history.length - 2].total : null;
   const delta = yesterday === null ? null : score.total - yesterday;
 
   return (
-    <Widget className="col-span-2 min-h-[158px]" delay={delay}>
+    <>
+      <PomodoroHint />
       <div className="flex flex-1 items-center gap-5">
         <DualRing size={128} stroke={11} habit={grown ? score.habitScore / 60 : 0} spend={grown ? score.spendScore / 40 : 0}>
           <span className="text-[32px] font-semibold leading-none tracking-tight tabular-nums">{shown}</span>
@@ -107,7 +181,7 @@ export function LifeScoreCard({ score, history, delay = 0 }: {
           )}
         </div>
       </div>
-    </Widget>
+    </>
   );
 }
 

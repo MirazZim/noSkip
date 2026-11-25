@@ -47,6 +47,14 @@ Frontend reads these from `.env` (Vite `import.meta.env`):
 
 **SMS auto-import** (see `docs/sms-auto-import.md`). An iPhone Shortcut POSTs each bank/bKash/Nagad SMS to the `ingest-sms` edge function. The function authenticates with the `x-noskip-key` header (`SMS_INGEST_SECRET`) or a user JWT, and is deployed with `--no-verify-jwt`. It parses with `_shared/smsParser.ts`, a pure module unit-tested by Vitest, and dedups on TrxID / text hash. Debits are filed as `expenses` with `origin = 'sms'`. A row starts as `review_status = 'pending'` (it still counts in totals) until the user confirms it in `ReviewQueueDialog`, which is mounted app-wide via `ReviewQueueLauncher` in `AppLayout`. Confirming calls the `confirm_sms_expense` RPC, which teaches `merchant_rules`: after 3 confirms of the same category, that merchant is auto-confirmed. `_shared/merchantCategories.ts` mirrors `EXPENSE_CATEGORIES`, and a test fails if they drift. `useSmsImport.ts` uses an untyped client until `types.ts` is regenerated.
 
+**Pomodoro** is the back of the Life Score card (`src/components/dashboard/pomodoro/`; tap the card to flip it).
+- **Timer state** is device-local. `usePomodoro.ts` is a `useSyncExternalStore` store over `localStorage` that stores an end time rather than a countdown. This is the one deliberate exception to the React Query rule.
+- **`PomodoroAlarm`** is mounted once in `AppLayout` and ends sessions on time on any page. When a session ends it plays the alarm (`lib/alarmSound.ts`, Web Audio scheduled on the audio clock so it also rings in background tabs) and shows a notification, a toast and a flashing tab title.
+- **Tomatoes.** Each finished focus session is a row in `pomodoro_sessions` and a tomato in the weekly pile (weeks start on Monday).
+  - Saving: `usePomodoroSessions.ts` queues each row in `localStorage` first, keyed by the scheduled end time so duplicate tabs collapse.
+  - The pile: `lib/tomatoPile.ts` builds it, and a row with `completes_set` merges its set into one big tomato.
+  - Drawing: `pileWorld.ts` is the tested physics, `tomatoArt.ts` draws it, and `useTilt.ts` turns phone tilt into gravity. iOS asks permission before tilt works.
+
 **Feature flags** are resolved server-side via the `get_my_flags` RPC and read through `useFeatureFlag("flag_name")` (cached for the session). Admins manage flags under `/admin/flags`.
 
 **Currency** is per-user (`profiles.currency_preference`). Always format money with `formatAmount` from `useCurrency()` rather than hardcoding a symbol.

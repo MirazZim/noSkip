@@ -615,6 +615,36 @@ export type Database = {
         }
         Relationships: []
       }
+      pomodoro_sessions: {
+        Row: {
+          completed_at: string
+          completes_set: boolean
+          created_at: string
+          id: string
+          minutes: number
+          set_size: number
+          user_id: string
+        }
+        Insert: {
+          completed_at: string
+          completes_set?: boolean
+          created_at?: string
+          id?: string
+          minutes: number
+          set_size?: number
+          user_id?: string
+        }
+        Update: {
+          completed_at?: string
+          completes_set?: boolean
+          created_at?: string
+          id?: string
+          minutes?: number
+          set_size?: number
+          user_id?: string
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           created_at: string
