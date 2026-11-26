@@ -1,4 +1,5 @@
-import { CARD_STARS, CITY_LIGHTS, CLOUDS, celestial, mixHex, type Sky } from "./sky";
+import { memo, useId } from "react";
+import { AURORA_CURTAINS, CARD_STARS, CITY_LIGHTS, CLOUDS, celestial, mixHex, type Sky } from "./sky";
 import type { SkyWeather } from "./weather";
 
 // ─── The card's own sky ───────────────────────────────────────────────────────
@@ -8,13 +9,62 @@ import type { SkyWeather } from "./weather";
 // With a weather city set it also carries the real weather: an overcast wash,
 // a darker storm sky, greyer clouds and fog. The rain, snow and lightning
 // themselves are drawn over this by WeatherCanvas.
+// Once every habit is done, the aurora the dial shows hangs over the card too.
 // Layers shift slightly with the pointer for depth.
 
-export function CardSky({ sky, minute, par, weather }: {
+// Each curtain's colours (top → hem, in the dial aurora's violet, green and cyan),
+// how soft it is, and how it sways; the back one is fainter and more violet.
+const CURTAIN_LOOK = [
+  {
+    stops: [[0, "#A855F7", 0], [0.5, "#A855F7", 0.35], [0.88, "#34D399", 0.6], [1, "#22D3EE", 0]],
+    blur: 4,
+    sway: "sko-card-aurora 13s ease-in-out -5s infinite reverse",
+  },
+  {
+    stops: [[0, "#A855F7", 0], [0.4, "#A855F7", 0.28], [0.75, "#34D399", 0.7], [0.95, "#6EE7B7", 0.95], [1, "#22D3EE", 0]],
+    blur: 2.5,
+    sway: "sko-card-aurora 9s ease-in-out infinite",
+  },
+] as const;
+
+/** The aurora's curtains, rising into place when it appears. Takes no props, so the
+ *  card's tick every second never redraws its rays. */
+const Aurora = memo(function Aurora() {
+  const uid = useId().replace(/:/g, "");
+  return (
+    <div className="sko-anim absolute inset-0"
+      style={{ transformOrigin: "50% 0%", animation: "sko-aurora-rise 2.6s cubic-bezier(0.2,0.8,0.2,1) both" }}>
+      {/* The sky glowing green beneath the curtains */}
+      <div className="sko-anim absolute inset-0"
+        style={{ background: "radial-gradient(60% 42% at 50% 70%, #34D3992e, transparent 70%)", animation: "sko-breathe 7s ease-in-out infinite" }} />
+      {AURORA_CURTAINS.map((rays, c) => {
+        const look = CURTAIN_LOOK[c];
+        return (
+          <div key={c} className="sko-anim absolute inset-0"
+            style={{ filter: `blur(${look.blur}px)`, transformOrigin: "50% 0%", animation: look.sway }}>
+            <svg className="h-full w-full" viewBox="0 0 200 100" preserveAspectRatio="none">
+              <defs>
+                <linearGradient id={`aur${c}-${uid}`} x1="0" y1="0" x2="0" y2="1">
+                  {look.stops.map(([at, color, a]) => <stop key={at} offset={at} stopColor={color} stopOpacity={a} />)}
+                </linearGradient>
+              </defs>
+              <g fill={`url(#aur${c}-${uid})`}>
+                {rays.map((r, i) => <rect key={i} x={r.x} y={r.top} width={r.w} height={r.hem - r.top} fillOpacity={r.o} />)}
+              </g>
+            </svg>
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
+export function CardSky({ sky, minute, par, weather, aurora }: {
   sky: Sky;
   minute: number;
   par: { x: number; y: number };
   weather: SkyWeather | null;
+  aurora: boolean;           // every habit done today
 }) {
   const c = celestial(minute);
   const left = 6 + c.p * 88;                        // % across the card
@@ -82,6 +132,15 @@ export function CardSky({ sky, minute, par, weather }: {
       {/* Fog */}
       {weather && weather.fog > 0 && (
         <div className="absolute inset-0" style={{ background: mixHex("#D5DBE3", "#2A3140", night), opacity: weather.fog * 0.3 }} />
+      )}
+
+      {/* Aurora over the skyline, as on the dial: brightest at night, paler by day.
+          Wider than the card so its sway never shows an edge. */}
+      {aurora && (
+        <div className="absolute -inset-x-[10%] top-0 h-[74%]"
+          style={{ ...shift(-3), opacity: 0.65 + 0.35 * night, transition: "transform 400ms ease-out, opacity 1s ease" }}>
+          <Aurora />
+        </div>
       )}
 
       {/* Skyline */}

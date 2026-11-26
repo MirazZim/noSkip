@@ -1,9 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { Bell, BellRing, Cog, RotateCcw, Sparkles } from "lucide-react";
 import { Widget } from "@/components/dashboard/Widget";
-import { MAC } from "@/lib/macColors";
 import { cn } from "@/lib/utils";
-import { LUME, SKYWATCH_CSS, greetingAt, moonName, moonPhase, skyAt } from "./skywatch/sky";
+import { LUME, SKYWATCH_CSS, moonLitPath, moonName, moonPhase, skyAt } from "./skywatch/sky";
 import { useRepeater } from "./skywatch/repeater";
 import { Dial, type Burst, type HabitPlanet } from "./skywatch/Dial";
 import { Caseback } from "./skywatch/Caseback";
@@ -24,7 +23,8 @@ export type { HabitPlanet } from "./skywatch/Dial";
 //  • 🔔 plays a real minute repeater: the hours, quarters and minutes in bells.
 //  • ✦ lume: a glow-in-the-dark dial that slowly fades, like real lume.
 //  • ⚙ turns the watch over to show the movement, engraved for you.
-//  • Habits orbit as planets; finish them all and an aurora lights the dial.
+//  • Habits orbit as planets; finish them all and an aurora lights the dial
+//    and the card's sky.
 //  • With a weather city set in Settings, the sky shows that city's real
 //    weather — and travelling through the day shows that hour's forecast.
 //    Rain falls behind the card and splashes on the watch; storms throw
@@ -133,14 +133,13 @@ export function DayCard({
   const shown = new Date(now.getTime() + offset * 60_000);
   const sky = useMemo(() => skyAt(t), [t]);
   const moon = moonPhase(shown);
-  const [moonEmoji, moonLabel] = moonName(moon);
+  const [, moonLabel] = moonName(moon);
   const habitsLeft = habits.filter((h) => !h.done).length;
   const allDone = habits.length > 0 && habitsLeft === 0;
   const shifted = Math.abs(offset) >= 1;
   const timeLabel = shown.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   const weather = forecast ? weatherAt(forecast, shown.getTime(), now.getTime()) : null;
   const summary = forecast ? forecastSummary(forecast, now.getTime()) : null;
-  const greeting = greetingAt(now);   // from the card's own ticking clock, so it changes on the hour
 
   // ── Time travel ──────────────────────────────────────────────────────────
   const offsetRef = useRef(0);
@@ -269,31 +268,44 @@ export function DayCard({
       onPointerLeave={() => setPar({ x: 0, y: 0 })}
     >
       <style>{SKYWATCH_CSS}</style>
-      <CardSky sky={sky} minute={t} par={par} weather={weather} />
+      <CardSky sky={sky} minute={t} par={par} weather={weather} aurora={allDone} />
       <WeatherCanvas weather={weather} night={sky.stars} watch={watchRef} ledge={barRef} text={textRef} footer={summaryRef} onStrike={onStrike} />
 
       <div className="relative flex flex-1 items-center gap-3 sm:gap-5">
-        {/* ── Left: greeting, habits, the time, controls ── */}
+        {/* ── Left: habits, the time, controls ── */}
         <div ref={textRef} className="flex min-w-0 flex-1 flex-col self-stretch">
-          <p className="text-[13px] font-medium text-muted-foreground">{greeting},</p>
-          <p className="truncate text-[20px] font-semibold leading-tight tracking-tight">{name}</p>
           {habits.length > 0 && (
-            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span
-                className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                style={allDone ? { background: `${MAC.green}22`, color: MAC.green } : { background: "hsl(var(--foreground) / 0.08)" }}
-                title="Your habits orbit the watch as planets — gold once done"
-              >
-                {allDone ? "All done ✓" : `${habitsLeft} to go`}
-              </span>
-              <span className="text-[10px] text-muted-foreground">
-                {allDone ? "✨ Aurora unlocked" : "🌌 finish all for the aurora"}
+            // Today's habits as a little constellation — one star per habit, lit gold
+            // once done (like the planets on the dial), joined by a faint line. No words:
+            // when they're all lit the line takes the aurora's colours and the stars twinkle.
+            <div
+              className="inline-flex w-fit self-start rounded-full border px-2.5 py-1.5 backdrop-blur-md transition-colors duration-700"
+              style={allDone
+                ? { background: "linear-gradient(90deg, #A855F71a, #34D3991a)", borderColor: "#34D39938" }
+                : { background: "hsl(var(--foreground) / 0.05)", borderColor: "hsl(var(--foreground) / 0.09)" }}
+              title={allDone ? "Every habit done" : `${habitsLeft} of ${habits.length} habits to go`}
+              role="img"
+              aria-label={allDone ? "All habits done today" : `${habitsLeft} of ${habits.length} habits to go`}
+            >
+              <span className="relative flex shrink-0 items-center gap-[6px] px-0.5">
+                <span className="absolute inset-x-1 top-1/2 h-px -translate-y-1/2"
+                  style={{ background: allDone ? "linear-gradient(90deg, #C084FC, #34D399)" : "hsl(var(--foreground) / 0.18)" }} />
+                {habits.slice(0, 10).map((h, i) => (
+                  <span key={h.id} title={`${h.emoji} ${h.name}${h.done ? " — done" : ""}`}
+                    className={cn("relative h-[7px] w-[7px] rounded-full transition-all duration-500", allDone && "sko-anim")}
+                    style={{
+                      ...(h.done
+                        ? { background: "radial-gradient(circle at 35% 30%, #FFF7CC, #FFD60A 55%, #A16207)", boxShadow: "0 0 6px #FFD60A99" }
+                        : { background: "hsl(var(--card))", boxShadow: "inset 0 0 0 1.2px hsl(var(--foreground) / 0.4)" }),
+                      animation: allDone ? `sko-scint 2.4s ease-in-out ${i * 0.35}s infinite` : undefined,
+                    }} />
+                ))}
               </span>
             </div>
           )}
+          <div className={habits.length > 0 ? "mt-2.5" : undefined}><RollingTime date={shown} /></div>
 
           <div className="mt-auto pt-3">
-            <RollingTime date={shown} />
             {shifted ? (
               <button
                 type="button"
@@ -303,8 +315,20 @@ export function DayCard({
                 <RotateCcw className="h-3 w-3" /> {fmtOffset(offset)} · back to now
               </button>
             ) : (
-              <p className="mt-1.5 truncate text-[11px] text-muted-foreground" title={repeater.caption ?? `Moon tonight: ${moonLabel}`}>
-                {repeater.caption ? `🔔 ${repeater.caption}` : `${moonEmoji} ${moonLabel}`}
+              <p className="mt-1.5 flex items-center gap-1.5 truncate text-[11px] text-muted-foreground" title={repeater.caption ?? `Moon tonight: ${moonLabel}`}>
+                {repeater.caption ? `🔔 ${repeater.caption}` : (
+                  <>
+                    {/* Tonight's moon, drawn in its real phase */}
+                    <svg viewBox="0 0 16 16" className="h-4 w-4 shrink-0" aria-hidden="true">
+                      {/* The unlit side stays visible as a dark disc with a faint rim */}
+                      <circle cx={8} cy={8} r={6.5} fill="#1E2433" stroke="hsl(var(--foreground) / 0.3)" strokeWidth={0.8} />
+                      <path d={moonLitPath(8, 8, 6.5, moon)} fill="#F4EFE1" style={{ filter: "drop-shadow(0 0 2px #F4EFE199)" }} />
+                      <circle cx={6} cy={6.5} r={1.1} fill="#C9C2AE" opacity={0.5} />
+                      <circle cx={9.5} cy={10} r={0.8} fill="#C9C2AE" opacity={0.4} />
+                    </svg>
+                    {moonLabel}
+                  </>
+                )}
               </p>
             )}
             <div className="mt-2.5 flex items-center gap-1.5">
@@ -397,7 +421,7 @@ export function DayCard({
 
       {/* ── The rest of the day's weather, in a sentence ── */}
       {summary && (
-        <p ref={summaryRef} className="relative mt-3 border-b border-foreground/10 pb-2 text-[12px] font-medium leading-snug text-foreground/85">
+        <p ref={summaryRef} className="relative mt-3 text-[12px] font-medium leading-snug text-foreground/85">
           {summary}
         </p>
       )}

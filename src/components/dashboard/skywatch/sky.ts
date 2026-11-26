@@ -82,6 +82,8 @@ export function skyAt(minute: number): Sky {
 
 /** The whole day's sky as a horizontal gradient (for the timeline). */
 export const DAY_SPECTRUM = `linear-gradient(90deg, ${KEYS.map((k) => `${k.light} ${(k.m / 14.4).toFixed(2)}%`).join(", ")})`;
+/** The same colours as gradient stops (offset 0..1), for SVG. */
+export const DAY_STOPS = KEYS.map((k) => ({ offset: k.m / 1440, color: k.light }));
 
 // ── The sun in the sky, for the dial's all-sky view ──────────────────────────
 // A mid-latitude sky at the equinox, so the sun rises due east at 6:00, crosses
@@ -271,6 +273,32 @@ export const CITY_LIGHTS: [number, number][] = [
   [101, 33], [128, 30], [149, 33], [154, 34.5], [181, 35], [203, 32.5],
 ];
 
+/** One ray of an aurora curtain over the card (200×100 space, stretched over its sky). */
+export interface AuroraRay { x: number; w: number; top: number; hem: number; o: number }
+
+/** An aurora curtain: rays standing side by side on a wavy hem, so the bright lower
+ *  edge follows the wave and the tops are ragged; it thins out towards its ends. */
+function auroraCurtain(seed: number, from: number, to: number, count: number, base: number, height: number): AuroraRay[] {
+  let s = seed;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const [p1, p2, p3, p4] = [rnd(), rnd(), rnd(), rnd()].map((v) => v * Math.PI * 2);
+  const step = (to - from) / count;
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  return Array.from({ length: count }, (_, i) => {
+    const u = (i + 0.5) / count;
+    const hem = base + 6 * Math.sin(u * 7.5 + p1) + 2.5 * Math.sin(u * 19 + p2);
+    const h = height * (0.8 + 0.18 * Math.sin(u * 23 + p3) + 0.3 * (rnd() - 0.5));
+    const bright = Math.max(0.1, 0.6 + 0.25 * Math.sin(u * 31 + p4) + 0.3 * (rnd() - 0.5));
+    return { x: r2(from + i * step), w: r2(step + 0.6), top: r2(hem - h), hem: r2(hem), o: r2(bright * Math.sqrt(Math.sin(Math.PI * u))) };
+  });
+}
+
+/** Back to front: a fainter curtain high in the sky, then a bright one low across all of it. */
+export const AURORA_CURTAINS = [
+  auroraCurtain(57, 40, 200, 60, 44, 30),
+  auroraCurtain(29, 0, 200, 96, 66, 40),
+];
+
 // ── Keyframes shared by every part of the watch and card ─────────────────────
 export const SKYWATCH_CSS = `
 @keyframes sko-spin { to { transform: rotate(360deg); } }
@@ -301,7 +329,30 @@ export const SKYWATCH_CSS = `
   0%, 100% { transform: translateX(-5px) scaleY(0.9); opacity: 0.65; }
   50% { transform: translateX(5px) scaleY(1.12); opacity: 1; }
 }
-@keyframes sko-balance { from { transform: rotate(-150deg); } to { transform: rotate(150deg); } }
+@keyframes sko-card-aurora {
+  0%, 100% { transform: translateX(-1.5%) skewX(-4deg) scaleY(0.94); opacity: 0.75; }
+  50% { transform: translateX(1.5%) skewX(4deg) scaleY(1.06); opacity: 1; }
+}
+@keyframes sko-aurora-rise { from { transform: scaleY(0.5); opacity: 0; } to { transform: scaleY(1); opacity: 1; } }
+@keyframes sko-breathe { 0%, 100% { opacity: 0.6; } 50% { opacity: 1; } }
+/* Glass numerals: lit diagonally from the top left, clear through the middle so the
+   sky shows through, catching light again at the base, with a bright glass edge.
+   Smoked glass on a light card, clear glass on a dark one. */
+.sko-glass {
+  background-image: linear-gradient(155deg,
+    hsl(var(--foreground) / 0.9) 0%, hsl(var(--foreground) / 0.5) 38%,
+    hsl(var(--foreground) / 0.28) 62%, hsl(var(--foreground) / 0.65) 100%);
+  -webkit-background-clip: text; background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 0.5px hsl(var(--foreground) / 0.35);
+}
+.dark .sko-glass {
+  background-image: linear-gradient(155deg,
+    rgba(255, 255, 255, 1) 0%, rgba(255, 255, 255, 0.55) 35%,
+    rgba(220, 245, 255, 0.22) 62%, rgba(255, 255, 255, 0.7) 100%);
+  -webkit-text-stroke: 0.5px rgba(255, 255, 255, 0.8);
+}
+.sko-glass-glow { filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.18)) drop-shadow(0 2px 6px rgba(0, 0, 0, 0.22)); }@keyframes sko-balance { from { transform: rotate(-150deg); } to { transform: rotate(150deg); } }
 @keyframes sko-pallet { from { transform: rotate(-9deg); } to { transform: rotate(9deg); } }
 @keyframes sko-hammer { 0% { transform: rotate(0deg); } 35% { transform: rotate(10deg); } 100% { transform: rotate(0deg); } }
 @keyframes sko-lume { from { filter: brightness(1.3) saturate(1.25); } to { filter: brightness(0.82) saturate(0.9); } }
