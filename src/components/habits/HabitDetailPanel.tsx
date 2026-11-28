@@ -15,6 +15,8 @@ import { cn } from "@/lib/utils";
 import { StreakGrid } from "@/components/habits/StreakGrid";
 import { WeekDial, HourStrip } from "@/components/habits/detail/WeekRhythm";
 import { heatColor } from "@/components/habits/detail/colors";
+import RubberSegment from "@/components/glass/RubberSegment";
+import { GLASS_LENS, GLASS_LENS_SHADOW } from "@/components/glass/LiquidTabs";
 import { useHabitPepTalk, cleanPepLine } from "@/hooks/useHabitPepTalk";
 
 // three.js is heavy, so the 3D coach only loads when a detail panel is shown.
@@ -933,22 +935,6 @@ export function HabitDetailPanel({ habit, completions }: Props) {
         @keyframes hdp-think { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
         .hdp-pep-btn:active { transform: scale(0.96); }
 
-        /* ── Segmented toggle ── */
-        .hdp-seg {
-          display: inline-flex; padding: 3px; border-radius: 10px;
-          background: hsl(var(--foreground) / 0.06); flex-shrink: 0;
-        }
-        .hdp-seg button {
-          font-size: calc(11.5px * var(--tz, 1)); font-weight: 600;
-          padding: 4px 12px; border-radius: 7px;
-          color: hsl(var(--muted-foreground));
-          transition: background 0.2s, color 0.2s, box-shadow 0.2s;
-        }
-        .hdp-seg button[data-active="true"] {
-          background: hsl(var(--card)); color: hsl(var(--foreground));
-          box-shadow: 0 1px 2px hsl(0 0% 0% / 0.12), 0 0 0 0.5px hsl(var(--border));
-        }
-
         /* ── Month calendar ── */
         .hdp-cal-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
         .hdp-cal-title { font-weight: 650; font-size: calc(13px * var(--tz, 1)); letter-spacing: -0.01em; }
@@ -1227,10 +1213,20 @@ export function HabitDetailPanel({ habit, completions }: Props) {
           <div>
             <div className="hdp-title hdp-title--habit">{habit.name}</div>
           </div>
-          <div className="hdp-seg" role="tablist">
-            <button type="button" role="tab" data-active={calMode === "month"} onClick={() => setCalMode("month")}>Month</button>
-            <button type="button" role="tab" data-active={calMode === "year"} onClick={() => setCalMode("year")}>Year</button>
-          </div>
+          <RubberSegment
+            aria-label="Calendar view"
+            items={[{ value: "month", label: "Month" }, { value: "year", label: "Year" }]}
+            value={calMode}
+            onChange={(v) => setCalMode(v as "month" | "year")}
+            size="sm"
+            className="shrink-0"
+            trackColor="hsl(var(--foreground) / 0.06)"
+            thumbColor="transparent"
+            lens={{ background: GLASS_LENS, shadow: GLASS_LENS_SHADOW }}
+            textColor="hsl(var(--foreground))"
+            activeTextColor="hsl(var(--foreground))"
+            ringColor="hsl(var(--primary))"
+          />
         </div>
         <div className="hdp-body hdp-chain-body">
             <div className="hdp-chain-month">

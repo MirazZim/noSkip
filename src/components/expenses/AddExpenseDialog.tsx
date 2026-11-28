@@ -1,17 +1,12 @@
 import { useState, useEffect } from "react";
-import { format } from "date-fns";
+import { format, isToday, isYesterday } from "date-fns";
 import { CalendarIcon, Plus, Check, ChevronDown, X, Tag, Palette, Loader2, Trash2, Search } from "lucide-react";
-import { z } from "zod";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useAddExpense, getCategoryColor, EXPENSE_CATEGORIES, parseCategoryValue, buildCategoryValue, getCategoryDisplayLabel } from "@/hooks/useExpenses";
 import { useCurrency } from "@/hooks/useCurrency";
 import {
@@ -21,7 +16,9 @@ import {
   type CustomCategory,
 } from "@/hooks/useCustomCategories";
 import { toast } from "sonner";
-import { searchCategories } from "@/lib/categorySearch";
+// Constants only from here; CategoryPickerPanel imports CreateCategoryPanel back, which is fine at render time
+import { IOS_FONT, UNCATEGORIZED } from "@/components/expenses/CategoryPickerPanel";
+import { describeCategory, searchCategories } from "@/lib/categorySearch";
 
 // ─── Palette ──────────────────────────────────────────────────────────────────
 
@@ -30,17 +27,6 @@ const PALETTE = [
   "#06b6d4", "#3b82f6", "#8b5cf6", "#ec4899",
   "#14b8a6", "#a16207", "#64748b", "#d946ef",
 ];
-
-// ─── Schema ───────────────────────────────────────────────────────────────────
-
-const expenseSchema = z.object({
-  amount: z.coerce.number().positive("Amount must be positive").max(99999999, "Too large"),
-  category: z.string().min(1, "Pick a category"),
-  date: z.date(),
-  note: z.string().max(200, "Note too long").optional(),
-});
-
-type FormValues = z.infer<typeof expenseSchema>;
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -539,379 +525,455 @@ export function CategorySelector({
 }
 
 // ─── Main Dialog ──────────────────────────────────────────────────────────────
+// A big two-panel sheet. Left: the expense as a live receipt (huge amount, the
+// chosen category, quick dates, a note, one button that says what it saves).
+// Right: every category, always open: search, then each group as a tile that
+// opens into its categories. On a phone the panels
+// stack and only the category list scrolls.
 
 interface AddExpenseDialogProps {
   defaultDate?: string;
   onDateUsed?: () => void;
 }
 
+const BLUE_BTN =
+  "rounded-full border-0 bg-gradient-to-b from-[#3d9bff] to-[#0a7aff] text-[17px] font-semibold tracking-[-0.01em] text-white shadow-[0_8px_22px_-8px_rgba(10,122,255,0.75),inset_0_1px_0_rgba(255,255,255,0.28)] transition-transform active:scale-[0.98] disabled:opacity-50";
+const mix = (c: string, a: number) => `color-mix(in srgb, ${c} ${Math.round(a * 100)}%, transparent)`;
+const GREY = "#8e8e93";
+const CUSTOM_GROUP = "__custom";
+
 export function AddExpenseDialog({ defaultDate, onDateUsed }: AddExpenseDialogProps) {
   const [open, setOpen] = useState(false);
-  const [step, setStep] = useState<"category" | "form">("category");
-  const [expandedParentId, setExpandedParentId] = useState<string | null>(null);
-  const [creatingCategory, setCreatingCategory] = useState(false);
-  const [displayAmount, setDisplayAmount] = useState("");
+  const [amount, setAmount] = useState(""); // raw digits, no commas
+  const [category, setCategory] = useState(UNCATEGORIZED);
+  const [date, setDate] = useState<Date>(() => new Date());
+  const [note, setNote] = useState("");
+  const [calendarOpen, setCalendarOpen] = useState(false);
 
   const addExpense = useAddExpense();
-  const { symbol } = useCurrency();
-  const { data: customCategories = [], isLoading: categoriesLoading } = useCustomCategories();
-  const deleteCategory = useDeleteCustomCategory();
+  const { symbol, formatAmount } = useCurrency();
+  const { data: customCategories = [] } = useCustomCategories();
 
-  const form = useForm<FormValues>({
-    resolver: zodResolver(expenseSchema),
-    defaultValues: { amount: undefined, category: "", date: new Date(), note: "" },
-  });
+  const value = Number.parseFloat(amount);
+  const hasAmount = Number.isFinite(value) && value > 0;
+  const hasCategory = !!category && category !== UNCATEGORIZED;
+  const info = hasCategory ? describeCategory(category, customCategories) : null;
+  const accent = info?.color ?? "#0a84ff";
+  const display = formatWithCommas(amount);
+  const yesterday = new Date(Date.now() - 86400000);
 
-  const watchedCategory = form.watch("category");
-  const accentColor = watchedCategory ? getCategoryColor(watchedCategory, customCategories) : null;
-
-  const allCategoryNames = [
-    ...EXPENSE_CATEGORIES.map(c => c.id),
-    ...customCategories.map((c) => c.name),
-  ];
+  const reset = () => {
+    setAmount("");
+    setCategory(UNCATEGORIZED);
+    setDate(new Date());
+    setNote("");
+  };
 
   const handleOpenChange = (o: boolean) => {
     setOpen(o);
-    if (!o) {
-      setStep("category");
-      setExpandedParentId(null);
-      setCreatingCategory(false);
-      form.reset({ amount: undefined, category: "", date: new Date(), note: "" });
-      setDisplayAmount("");
-    }
+    if (!o) reset();
   };
 
+  // Calendar tab: open straight onto the day that was tapped
   useEffect(() => {
     if (defaultDate) {
-      form.setValue("date", new Date(defaultDate + "T00:00:00"));
+      setDate(new Date(defaultDate + "T00:00:00"));
       setOpen(true);
       onDateUsed?.();
     }
-  }, [defaultDate, form, onDateUsed]);
+  }, [defaultDate, onDateUsed]);
 
-  const handleCategorySelect = (value: string) => {
-    form.setValue("category", value);
-    setStep("form");
-  };
-
-  const handleDeleteCustomCategory = async (e: React.MouseEvent, cat: CustomCategory) => {
-    e.stopPropagation();
-    try {
-      await deleteCategory.mutateAsync(cat.id);
-      toast.success(`"${cat.name}" removed`);
-    } catch {
-      toast.error("Failed to delete category");
-    }
-  };
-
-  const handleAmountChange = (
-    e: React.ChangeEvent<HTMLInputElement>,
-    fieldOnChange: (...event: unknown[]) => void
-  ) => {
-    const raw = e.target.value;
+  const onAmount = (raw: string) => {
     const stripped = raw.replace(/,/g, "");
     if (stripped !== "" && !/^\d*\.?\d{0,2}$/.test(stripped)) return;
-    setDisplayAmount(formatWithCommas(stripped));
-    fieldOnChange(stripped === "" ? undefined : stripped);
+    if (stripped.replace(".", "").length > 9) return;
+    setAmount(stripped);
   };
 
-  const onSubmit = async (values: FormValues) => {
+  const save = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!hasAmount) { toast.error("Enter the amount"); return; }
+    if (!hasCategory) { toast.error("Pick a category"); return; }
     try {
       await addExpense.mutateAsync({
-        amount: values.amount,
-        category: values.category,
-        date: format(values.date, "yyyy-MM-dd"),
-        note: values.note || undefined,
+        amount: value,
+        category,
+        date: format(date, "yyyy-MM-dd"),
+        note: note.trim() || undefined,
       });
-      toast.success("Expense added");
+      toast.success(`Added ${formatAmount(value)} · ${getCategoryDisplayLabel(category)}`);
       handleOpenChange(false);
     } catch {
-      toast.error("Failed to add expense");
+      toast.error("Couldn't add it");
     }
   };
+
+  const dateChip = (on: boolean) => cn(
+    "flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-semibold transition-colors",
+    on ? "border-transparent bg-foreground text-background" : "border-foreground/10 bg-foreground/[0.04] text-foreground/80 hover:bg-foreground/[0.08]",
+  );
+  const otherDay = !isToday(date) && !isYesterday(date);
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       {/* FAB */}
       <DialogTrigger asChild>
-        <button className="fixed bottom-6 right-6 z-50 group" aria-label="Add expense">
-          <span className="absolute inset-0 rounded-2xl bg-foreground/10 scale-100 group-hover:scale-110 transition-transform duration-300" />
-          <span className="relative flex h-14 w-14 items-center justify-center rounded-2xl bg-foreground text-background shadow-lg shadow-foreground/20 transition-all duration-200 group-hover:rounded-xl group-active:scale-95">
-            <Plus className="h-5 w-5 transition-transform duration-300 group-hover:rotate-90" />
+        {/* A droplet of the theme colour: glossy highlight, inner shade, soft glow */}
+        <button className="group fixed bottom-6 right-6 z-50 rounded-full" aria-label="Add expense">
+          <span
+            className="relative flex h-[60px] w-[60px] items-center justify-center rounded-full text-primary-foreground transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:scale-110 group-active:scale-95"
+            style={{
+              background: "radial-gradient(circle at 32% 24%, hsl(0 0% 100% / 0.6), hsl(var(--primary) / 0.95) 36%, hsl(var(--primary) / 0.78) 78%)",
+              boxShadow: "inset 0 1px 1px hsl(0 0% 100% / 0.7), inset 0 -10px 18px hsl(0 0% 0% / 0.2), 0 16px 34px -12px hsl(var(--primary) / 0.85)",
+            }}
+          >
+            <Plus className="h-6 w-6 transition-transform duration-300 group-hover:rotate-90" strokeWidth={2.75} />
           </span>
         </button>
       </DialogTrigger>
 
-      <DialogContent className="sm:max-w-[460px] p-0 gap-0 overflow-y-auto max-h-[90dvh] rounded-3xl border-border/40 shadow-2xl">
-        <div
-          className="h-[3px] w-full transition-all duration-500"
-          style={{ backgroundColor: accentColor ?? "hsl(var(--primary))" }}
-        />
-
-        {step === "category" ? (
-          /* ── Step 1: Category picker ── */
-          <>
-            <div className="px-5 pt-5 pb-3">
-              <DialogHeader>
-                <DialogTitle className="text-lg font-bold tracking-tight">Choose Category</DialogTitle>
-                <p className="text-xs text-muted-foreground mt-1">What did you spend on?</p>
-              </DialogHeader>
+      <DialogContent
+        hideClose
+        className="h-[min(92dvh,720px)] w-[calc(100vw-16px)] max-w-[920px] gap-0 overflow-hidden rounded-[30px] border-foreground/10 bg-background/85 p-0 backdrop-blur-2xl sm:w-[calc(100vw-48px)]"
+        style={{ fontFamily: IOS_FONT, boxShadow: "0 40px 100px -24px rgba(0,0,0,0.6), inset 0 1px 0 hsl(0 0% 100% / 0.2)" }}
+      >
+        <form
+          onSubmit={save}
+          className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] sm:grid-rows-[minmax(0,1fr)_auto]"
+        >
+          {/* ── Left: the receipt ─────────────────────────────────────────── */}
+          <section
+            className="relative isolate flex flex-col overflow-hidden border-b border-foreground/[0.07] px-5 pb-4 pt-5 sm:col-start-1 sm:row-start-1 sm:border-b-0 sm:border-r sm:px-7 sm:pt-7"
+          >
+            {/* The category's colour, lit behind the amount */}
+            <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
+              <div className="absolute -left-20 -top-24 h-80 w-80 rounded-full blur-3xl transition-[background] duration-700" style={{ background: mix(accent, 0.32) }} />
+              <div className="absolute -bottom-28 -right-10 h-64 w-64 rounded-full blur-3xl" style={{ background: mix("hsl(265, 85%, 65%)", 0.14) }} />
             </div>
 
-            <div className="px-3 pb-5">
-              {categoriesLoading ? (
-                <div className="flex items-center gap-2 px-2 py-4 text-sm text-muted-foreground">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Loading…
-                </div>
-              ) : creatingCategory ? (
-                <CreateCategoryPanel
-                  onCreated={(cat) => { setCreatingCategory(false); handleCategorySelect(cat.name); }}
-                  onCancel={() => setCreatingCategory(false)}
-                  existingNames={allCategoryNames}
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <DialogTitle className="text-[22px] font-bold leading-tight tracking-[-0.03em] sm:text-[26px]">New expense</DialogTitle>
+                <DialogDescription className="text-[13px]">Type the amount, pick what it was for.</DialogDescription>
+              </div>
+              <DialogClose
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-foreground/[0.09] text-muted-foreground transition-colors hover:bg-foreground/[0.14] hover:text-foreground sm:hidden"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" strokeWidth={2.75} />
+              </DialogClose>
+            </div>
+
+            {/* Amount: huge, typed straight in */}
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 py-3 sm:py-6">
+              <label className="flex max-w-full cursor-text items-center justify-center gap-1.5 tabular-nums">
+                <span className={cn("text-[2rem] font-medium sm:text-[2.6rem]", hasAmount ? "text-muted-foreground/80" : "text-muted-foreground/40")}>{symbol}</span>
+                <input
+                  autoFocus
+                  inputMode="decimal"
+                  value={display}
+                  onChange={(e) => onAmount(e.target.value)}
+                  placeholder="0"
+                  aria-label="Amount"
+                  className="min-w-0 bg-transparent text-center text-[3.4rem] font-semibold leading-none tracking-[-0.045em] outline-none placeholder:text-muted-foreground/30 sm:text-[4.6rem]"
+                  style={{ width: `${Math.max(1, display.length || 1) * 0.6 + 0.25}em` }}
                 />
-              ) : expandedParentId ? (
-                (() => {
-                  const parentCat = EXPENSE_CATEGORIES.find((c) => c.id === expandedParentId);
-                  if (!parentCat) return null;
-                  const color = getCategoryColor(parentCat.id, customCategories) ?? "#64748b";
-                  return (
-                    <div className="flex flex-col gap-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setExpandedParentId(null)}
-                        className="flex items-center gap-2 px-2 py-1.5 rounded-xl text-sm text-muted-foreground hover:text-foreground hover:bg-muted transition-colors w-full mb-0.5"
-                      >
-                        <ChevronDown className="h-3.5 w-3.5 rotate-90 shrink-0" />
-                        <span className="text-base">{parentCat.emoji}</span>
-                        <span className="font-semibold text-foreground text-sm">{parentCat.label}</span>
-                      </button>
-                      <div className="mx-2 mb-2 h-px bg-border/50" />
-                      <div className="grid grid-cols-[repeat(auto-fill,minmax(5.25rem,1fr))] gap-1.5">
-                        {parentCat.subcategories.map((sub) => (
-                          <button
-                            key={sub.id}
-                            type="button"
-                            onClick={() => handleCategorySelect(buildCategoryValue(parentCat.id, sub.id))}
-                            className="flex flex-col items-center gap-1 px-1.5 py-2.5 rounded-xl text-xs text-center hover:bg-muted text-foreground/70 hover:text-foreground transition-all"
-                            style={{ "--hover-color": color } as React.CSSProperties}
-                          >
-                            <span className="text-xl">{sub.emoji}</span>
-                            <span className="leading-tight">{sub.label}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })()
-              ) : (
-                <div className="flex flex-col gap-2">
-                  <div className="grid grid-cols-[repeat(auto-fill,minmax(5.25rem,1fr))] gap-1.5">
-                    {EXPENSE_CATEGORIES.map((cat) => (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => setExpandedParentId(cat.id)}
-                        className="flex flex-col items-center gap-1 px-1.5 py-2.5 rounded-xl text-xs text-center hover:bg-muted text-foreground/70 hover:text-foreground transition-all"
-                      >
-                        <span className="text-xl">{cat.emoji}</span>
-                        <span className="leading-tight">{cat.label}</span>
-                      </button>
-                    ))}
-                  </div>
+              </label>
 
-                  {customCategories.length > 0 && (
-                    <>
-                      <div className="mx-2 h-px bg-border/50" />
-                      <p className="px-2 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Custom</p>
-                      {customCategories.map((cat) => (
-                        <div key={cat.id} className="group flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm hover:bg-muted transition-colors">
-                          <button
-                            type="button"
-                            className="flex items-center gap-2.5 flex-1 text-left"
-                            onClick={() => handleCategorySelect(cat.name)}
-                          >
-                            <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: cat.color }} />
-                            <span className="flex-1">{cat.name}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => handleDeleteCustomCategory(e, cat)}
-                            disabled={deleteCategory.isPending}
-                            className="opacity-0 group-hover:opacity-100 flex h-6 w-6 items-center justify-center rounded-lg hover:bg-destructive/10 transition-all shrink-0"
-                            aria-label={`Delete ${cat.name}`}
-                          >
-                            <Trash2 className="h-3 w-3 text-destructive" />
-                          </button>
-                        </div>
-                      ))}
-                    </>
-                  )}
-
-                  <div className="mx-2 h-px bg-border/50" />
-                  <button
-                    type="button"
-                    onClick={() => setCreatingCategory(true)}
-                    className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+              {/* The chosen category, mirrored from the picker; nothing until one is picked */}
+              {info && (
+                <div
+                  className="flex h-11 max-w-full items-center gap-2.5 rounded-full border pl-2 pr-4"
+                  style={{
+                    borderColor: mix(accent, 0.45),
+                    background: mix(accent, 0.12),
+                    boxShadow: `0 10px 24px -14px ${mix(accent, 0.9)}`,
+                    animation: "catTileIn 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) both",
+                  }}
+                >
+                  <span
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[18px]"
+                    style={{ background: mix(accent, 0.22) }}
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                    Create custom category…
-                  </button>
+                    {info.emoji || "•"}
+                  </span>
+                  <span className="min-w-0 truncate text-[15px] font-semibold">
+                    {info.label}
+                    {info.parent && <span className="ml-1.5 text-[12px] font-normal text-muted-foreground">{info.parent}</span>}
+                  </span>
                 </div>
               )}
             </div>
-          </>
-        ) : (
-          /* ── Step 2: Expense form ── */
-          <>
-            <div className="px-5 pt-5 pb-3">
-              <DialogHeader>
-                <DialogTitle className="text-lg font-bold tracking-tight leading-none flex items-center gap-2">
-                  Add Expense
-                  {accentColor && watchedCategory && (
-                    <button
-                      type="button"
-                      onClick={() => setStep("category")}
-                      className="text-[11px] font-semibold px-2 py-0.5 rounded-full transition-opacity hover:opacity-70"
-                      style={{ backgroundColor: `${accentColor}18`, color: accentColor }}
-                    >
-                      {getCategoryDisplayLabel(watchedCategory)}
-                    </button>
-                  )}
-                </DialogTitle>
-                <p className="text-xs text-muted-foreground mt-1">Track where your money goes</p>
-              </DialogHeader>
+
+            {/* When */}
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              <button type="button" onClick={() => setDate(new Date())} className={dateChip(isToday(date))}>Today</button>
+              <button type="button" onClick={() => setDate(yesterday)} className={dateChip(isYesterday(date))}>Yesterday</button>
+              <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+                <PopoverTrigger asChild>
+                  <button type="button" className={dateChip(otherDay)} aria-label="Pick a date">
+                    <CalendarIcon className="h-3.5 w-3.5" strokeWidth={2.5} />
+                    {otherDay ? format(date, "EEE d MMM") : "Other day"}
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent className="w-auto rounded-2xl p-0" align="center">
+                  <Calendar
+                    mode="single"
+                    selected={date}
+                    onSelect={(d) => { if (d) { setDate(d); setCalendarOpen(false); } }}
+                    disabled={(d) => d > new Date()}
+                    initialFocus
+                    className="pointer-events-auto p-3"
+                  />
+                </PopoverContent>
+              </Popover>
             </div>
+          </section>
 
-            <Form {...form}>
-              <form onSubmit={form.handleSubmit(onSubmit)} className="px-5 pb-5 space-y-3.5">
+          {/* ── Right: every category ─────────────────────────────────────── */}
+          <section className="flex min-h-0 flex-col sm:col-start-2 sm:row-span-2 sm:row-start-1">
+            <div className="hidden items-center justify-end px-5 pt-5 sm:flex">
+              <DialogClose
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-foreground/[0.09] text-muted-foreground transition-colors hover:bg-foreground/[0.14] hover:text-foreground"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" strokeWidth={2.75} />
+              </DialogClose>
+            </div>
+            <CategoryBrowser
+              value={category}
+              onChange={setCategory}
+              customCategories={customCategories}
+            />
+          </section>
 
-                <FormField
-                  control={form.control}
-                  name="amount"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                        Amount
-                      </FormLabel>
-                      <FormControl>
-                        <div className="relative">
-                          <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground font-semibold text-base select-none pointer-events-none">
-                            {symbol}
-                          </span>
-                          <Input
-                            type="text"
-                            inputMode="decimal"
-                            placeholder="0.00"
-                            value={displayAmount}
-                            onChange={(e) => handleAmountChange(e, field.onChange)}
-                            onBlur={field.onBlur}
-                            name={field.name}
-                            ref={field.ref}
-                            className="pl-8 h-12 text-2xl font-bold rounded-xl border-border/60 focus-visible:ring-1 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                            style={{
-                              fontSize: "24px",
-                              ...(accentColor
-                                ? { "--tw-ring-color": accentColor, borderColor: `${accentColor}40` } as React.CSSProperties
-                                : {}),
-                            }}
-                          />
-                        </div>
-                      </FormControl>
-                      <FormMessage className="text-xs" />
-                    </FormItem>
-                  )}
-                />
-
-                <div className="grid grid-cols-2 gap-3">
-                  <FormField
-                    control={form.control}
-                    name="date"
-                    render={({ field }) => (
-                      <FormItem className="flex flex-col">
-                        <FormLabel className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                          Date
-                        </FormLabel>
-                        <Popover>
-                          <PopoverTrigger asChild>
-                            <FormControl>
-                              <Button
-                                variant="outline"
-                                className={cn(
-                                  "h-11 rounded-xl border-border/60 font-normal justify-start gap-2 text-sm w-full px-3",
-                                  !field.value && "text-muted-foreground"
-                                )}
-                              >
-                                <CalendarIcon className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                                <span className="truncate">
-                                  {field.value ? format(field.value, "MMM d") : "Today"}
-                                </span>
-                              </Button>
-                            </FormControl>
-                          </PopoverTrigger>
-                          <PopoverContent className="w-auto p-0 rounded-2xl" align="start">
-                            <Calendar
-                              mode="single"
-                              selected={field.value}
-                              onSelect={field.onChange}
-                              disabled={(date) => date > new Date()}
-                              initialFocus
-                              className="p-3 pointer-events-auto"
-                            />
-                          </PopoverContent>
-                        </Popover>
-                        <FormMessage className="text-xs" />
-                      </FormItem>
-                    )}
-                  />
-
-                  <FormField
-                    control={form.control}
-                    name="note"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                          Note
-                        </FormLabel>
-                        <FormControl>
-                          <Textarea
-                            placeholder="Optional…"
-                            className="resize-none rounded-xl border-border/60 h-11 min-h-[44px] py-3 leading-tight"
-                            rows={1}
-                            style={{ fontSize: "16px" }}
-                            {...field}
-                          />
-                        </FormControl>
-                        <FormMessage className="text-xs" />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-
-                <Button
-                  type="submit"
-                  className="w-full h-11 rounded-xl text-sm font-semibold tracking-wide transition-all duration-150 hover:opacity-90 active:scale-[0.98] mt-1"
-                  disabled={addExpense.isPending}
-                  style={
-                    accentColor
-                      ? { backgroundColor: accentColor, color: "#fff", border: "none", boxShadow: `0 4px 16px ${accentColor}40` }
-                      : {}
-                  }
-                >
-                  {addExpense.isPending ? (
-                    <span className="flex items-center gap-2">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Adding…
-                    </span>
-                  ) : (
-                    "Add Expense"
-                  )}
-                </Button>
-              </form>
-            </Form>
-          </>
-        )}
+          {/* ── Footer: note + save ───────────────────────────────────────── */}
+          <section className="space-y-2.5 border-t border-foreground/[0.07] px-5 pb-5 pt-3 sm:col-start-1 sm:row-start-2 sm:border-r sm:px-7 sm:pb-7">
+            <input
+              value={note}
+              onChange={(e) => setNote(e.target.value.slice(0, 200))}
+              placeholder="Add a note (optional)"
+              aria-label="Note"
+              className="h-11 w-full rounded-[16px] border border-foreground/[0.09] bg-foreground/[0.04] px-3.5 text-[16px] outline-none transition-colors placeholder:text-muted-foreground focus:border-foreground/25"
+            />
+            <Button type="submit" className={cn(BLUE_BTN, "h-[54px] w-full")} disabled={addExpense.isPending}>
+              {addExpense.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" strokeWidth={3} />}
+              <span className="truncate">
+                {hasAmount && hasCategory
+                  ? `Add ${formatAmount(value)} · ${getCategoryDisplayLabel(category)}`
+                  : !hasAmount ? "Add expense" : "Pick a category"}
+              </span>
+            </Button>
+          </section>
+        </form>
+        <style>{`
+          .cat-scroll { scrollbar-width: thin; scrollbar-color: hsl(var(--foreground) / 0.15) transparent; }
+          .cat-tile { animation: catTileIn 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) both; animation-delay: calc(var(--i, 0) * 12ms); }
+          @keyframes catTileIn { from { opacity: 0; transform: scale(0.9) translateY(4px); } to { opacity: 1; transform: none; } }
+          @media (prefers-reduced-motion: reduce) { .cat-tile { animation: none; } }
+        `}</style>
       </DialogContent>
     </Dialog>
+  );
+}
+
+// ─── Category browser ─────────────────────────────────────────────────────────
+
+interface TileData { value: string; emoji: string; label: string; sub?: string; color: string }
+
+function CategoryBrowser({
+  value, onChange, customCategories,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  customCategories: CustomCategory[];
+}) {
+  const [query, setQuery] = useState("");
+  const [group, setGroup] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const searching = query.trim().length > 0;
+
+  const results: TileData[] = searching
+    ? searchCategories(query, customCategories).slice(0, 24).map((m) => ({ value: m.value, emoji: m.emoji, label: m.label, sub: m.parent || "Custom", color: m.color }))
+    : [];
+
+  const currentGroup = customCategories.some((c) => c.name === value) ? CUSTOM_GROUP : parseCategoryValue(value).parentId;
+  const groupTiles: TileData[] = [
+    ...EXPENSE_CATEGORIES.map((c) => ({ value: c.id, emoji: c.emoji, label: c.label, color: getCategoryColor(c.id, customCategories) ?? GREY })),
+    ...(customCategories.length ? [{ value: CUSTOM_GROUP, emoji: "✨", label: "Custom", color: GREY }] : []),
+  ];
+  const openGroup = group === CUSTOM_GROUP
+    ? { label: "Custom", emoji: "✨", tiles: customCategories.map((c) => ({ value: c.name, emoji: "", label: c.name, color: c.color })) }
+    : (() => {
+        const p = EXPENSE_CATEGORIES.find((c) => c.id === group);
+        if (!p) return null;
+        const color = getCategoryColor(p.id, customCategories) ?? GREY;
+        return { label: p.label, emoji: p.emoji, tiles: p.subcategories.map((s) => ({ value: buildCategoryValue(p.id, s.id), emoji: s.emoji, label: s.label, color })) };
+      })();
+
+  const pick = (v: string) => { onChange(v); setQuery(""); };
+
+  if (creating) {
+    return (
+      <div className="cat-scroll min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-4 sm:px-6">
+        <CreateCategoryPanel
+          existingNames={[...EXPENSE_CATEGORIES.map((c) => c.id), ...customCategories.map((c) => c.name)]}
+          onCancel={() => setCreating(false)}
+          onCreated={(cat) => { setCreating(false); pick(cat.name); }}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="px-5 pt-4 sm:px-6 sm:pt-2">
+        <label className="flex h-11 items-center gap-2 rounded-[16px] border border-foreground/[0.09] bg-foreground/[0.05] px-3.5 transition-colors focus-within:border-[#0a84ff]/60 focus-within:shadow-[0_0_0_4px_rgba(10,132,255,0.14)]">
+          <Search className="h-[18px] w-[18px] shrink-0 text-muted-foreground" strokeWidth={2.5} />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && searching) { e.preventDefault(); if (results[0]) pick(results[0].value); }
+              if (e.key === "Escape" && query) { e.preventDefault(); e.stopPropagation(); setQuery(""); }
+            }}
+            placeholder="Search categories"
+            aria-label="Search categories"
+            autoComplete="off"
+            className="min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-muted-foreground"
+          />
+          {query && (
+            <button type="button" onClick={() => setQuery("")} aria-label="Clear search" className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-muted-foreground/60 text-background">
+              <X className="h-3 w-3" strokeWidth={3} />
+            </button>
+          )}
+        </label>
+      </div>
+
+      <div className="cat-scroll min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-3 sm:px-6">
+        {searching ? (
+          results.length ? (
+            <TileGrid tiles={results} value={value} onPick={pick} label="Matching categories" />
+          ) : (
+            <div className="flex flex-col items-center py-10 text-center">
+              <p className="text-[17px] font-semibold">No match for “{query.trim()}”</p>
+              <button type="button" onClick={() => setCreating(true)} className="mt-2 text-[14px] font-medium text-primary">
+                Create “{query.trim().slice(0, 24)}” as a category
+              </button>
+            </div>
+          )
+        ) : openGroup ? (
+          <>
+            <button
+              type="button"
+              onClick={() => setGroup(null)}
+              className="mb-3 flex items-center gap-1.5 text-[15px] font-semibold text-primary active:opacity-60"
+            >
+              <ChevronDown className="h-4 w-4 rotate-90" strokeWidth={2.75} />
+              All groups
+              <span className="ml-1 text-foreground">· {openGroup.emoji} {openGroup.label}</span>
+            </button>
+            <TileGrid key={group} tiles={openGroup.tiles} value={value} onPick={pick} label={openGroup.label} />
+          </>
+        ) : (
+          <>
+            <SectionLabel>All categories</SectionLabel>
+            <div role="list" aria-label="Category groups" className="grid grid-cols-4 gap-1.5 sm:grid-cols-5">
+              {groupTiles.map((t, i) => {
+                const here = t.value === currentGroup && value !== UNCATEGORIZED;
+                return (
+                  <button
+                    key={t.value}
+                    type="button"
+                    role="listitem"
+                    onClick={() => setGroup(t.value)}
+                    aria-label={`${t.label} group`}
+                    className="cat-tile group/t flex flex-col items-center gap-1 rounded-[16px] px-1 py-2.5 text-center transition-colors hover:bg-foreground/[0.05]"
+                    style={{ "--i": i } as React.CSSProperties}
+                  >
+                    <span
+                      className="flex h-11 w-11 items-center justify-center rounded-[14px] text-[22px] transition-transform group-hover/t:-translate-y-0.5"
+                      style={{
+                        background: `linear-gradient(160deg, ${mix(t.color, here ? 0.4 : 0.2)}, ${mix(t.color, 0.06)})`,
+                        boxShadow: here ? `0 0 0 2px ${mix(t.color, 0.8)}, 0 8px 18px -8px ${mix(t.color, 0.9)}` : "inset 0 1px 0 hsl(0 0% 100% / 0.08)",
+                      }}
+                    >
+                      {t.emoji}
+                    </span>
+                    <span className={cn("line-clamp-2 text-[11px] leading-tight", here ? "font-semibold text-foreground" : "text-foreground/75")}>{t.label}</span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setCreating(true)}
+                className="cat-tile flex flex-col items-center gap-1 rounded-[16px] px-1 py-2.5 text-center transition-colors hover:bg-foreground/[0.05]"
+                style={{ "--i": groupTiles.length } as React.CSSProperties}
+              >
+                <span className="flex h-11 w-11 items-center justify-center rounded-[14px] border border-dashed border-primary/50 text-primary">
+                  <Plus className="h-5 w-5" strokeWidth={2.5} />
+                </span>
+                <span className="text-[11px] leading-tight text-primary">New</span>
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SectionLabel({ children }: { children: React.ReactNode }) {
+  return <p className="mb-2 mt-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground first:mt-0 [&:not(:first-child)]:mt-4">{children}</p>;
+}
+
+/** Category tiles: emoji in a soft square of its colour, the name, and its group when it helps. */
+function TileGrid({
+  tiles, value, onPick, label,
+}: {
+  tiles: TileData[]; value: string; onPick: (v: string) => void; label: string;
+}) {
+  return (
+    <div role="listbox" aria-label={label} className="grid grid-cols-3 gap-2">
+      {tiles.map((t, i) => {
+        const on = t.value === value;
+        return (
+          <button
+            key={t.value}
+            type="button"
+            role="option"
+            aria-selected={on}
+            onClick={() => onPick(t.value)}
+            className={cn(
+              "cat-tile relative flex flex-col items-center justify-center gap-1.5 overflow-hidden rounded-[16px] border px-1.5 pb-2.5 pt-3 text-center transition-[border-color,box-shadow,transform] active:scale-[0.97]",
+            )}
+            style={{
+              "--i": i,
+              background: on
+                ? `linear-gradient(160deg, ${mix(t.color, 0.38)}, ${mix(t.color, 0.14)})`
+                : `linear-gradient(160deg, ${mix(t.color, 0.12)}, hsl(var(--foreground) / 0.03))`,
+              borderColor: on ? mix(t.color, 0.75) : "hsl(var(--foreground) / 0.07)",
+              boxShadow: on ? `0 10px 24px -12px ${mix(t.color, 0.9)}` : "none",
+            } as React.CSSProperties}
+          >
+            <span aria-hidden className="shrink-0 text-[28px] leading-none" style={{ filter: "drop-shadow(0 2px 3px hsl(0 0% 0% / 0.25))" }}>
+              {t.emoji || <span className="inline-block h-3 w-3 rounded-full" style={{ background: t.color }} />}
+            </span>
+            <span className="min-w-0">
+              <span className={cn("line-clamp-2 block text-[13px] leading-tight", on && "font-semibold")}>{t.label}</span>
+              {t.sub && <span className="block truncate text-[11px] text-muted-foreground">{t.sub}</span>}
+            </span>
+            {on && (
+              <span
+                className="absolute right-1.5 top-1.5 flex h-[18px] w-[18px] items-center justify-center rounded-full text-white"
+                style={{ background: t.color }}
+              >
+                <Check className="h-3 w-3" strokeWidth={3.5} />
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
   );
 }

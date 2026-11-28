@@ -132,6 +132,8 @@ interface AddIncomeDialogProps {
     income?: Income | null;
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
+    /** Replaces the default "+ Income" button (add mode). */
+    trigger?: React.ReactNode;
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -142,6 +144,7 @@ export function AddIncomeDialog({
     income,
     open: controlledOpen,
     onOpenChange: controlledOnOpenChange,
+    trigger,
 }: AddIncomeDialogProps) {
     const [internalOpen, setInternalOpen] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(false);
@@ -499,6 +502,7 @@ export function AddIncomeDialog({
     return (
         <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
+                {trigger ?? (
                 <button
                     className={cn(
                         "group inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2",
@@ -514,6 +518,7 @@ export function AddIncomeDialog({
                     <TrendingUp className="h-3.5 w-3.5" />
                     <span>Income</span>
                 </button>
+                )}
             </DialogTrigger>
             {dialogContent}
         </Dialog>

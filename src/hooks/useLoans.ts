@@ -21,6 +21,53 @@ export interface Loan {
 
 const QK = ["loans"] as const;
 
+// ─── People ───────────────────────────────────────────────────────────────────
+// Loans are one row per loan, matched to a person only by name. These helpers
+// let "ridu bhai" find "Ridu Bhai" so new money lands on the same person.
+
+/** Case, spacing and punctuation don't make a different person. */
+export function normalizePersonName(name: string): string {
+  return name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+export interface LoanPerson {
+  /** As first written on their most recent loan. */
+  name: string;
+  /** Open (unpaid) money owed in this direction, across all their loans. */
+  open: number;
+  /** How many unpaid loans that total is spread over. */
+  openCount: number;
+  /** Their most recent unpaid loan in this direction: new money is added to it. */
+  openLoan: Loan | null;
+}
+
+/** Everyone you've had a loan with in this direction; people with money still open come first. */
+export function loanPeople(loans: Loan[], direction: LoanDirection): LoanPerson[] {
+  const byKey = new Map<string, LoanPerson & { last: string }>();
+  for (const l of loans) {
+    if (l.direction !== direction) continue;
+    const key = normalizePersonName(l.person_name);
+    if (!key) continue;
+    const p = byKey.get(key) ?? { name: l.person_name.trim(), open: 0, openCount: 0, openLoan: null, last: "" };
+    if (l.loan_date > p.last) { p.last = l.loan_date; p.name = l.person_name.trim(); }
+    if (!l.is_paid) {
+      p.open += Number(l.amount);
+      p.openCount += 1;
+      if (!p.openLoan || l.loan_date > p.openLoan.loan_date) p.openLoan = l;
+    }
+    byKey.set(key, p);
+  }
+  return [...byKey.values()]
+    .sort((a, b) => Number(b.open > 0) - Number(a.open > 0) || b.last.localeCompare(a.last))
+    .map(({ last: _last, ...p }) => p);
+}
+
+/** The person this typed name refers to, if you've lent to them before. */
+export function findLoanPerson(people: LoanPerson[], typed: string): LoanPerson | null {
+  const key = normalizePersonName(typed);
+  return key ? people.find((p) => normalizePersonName(p.name) === key) ?? null : null;
+}
+
 // ─── Fetch ────────────────────────────────────────────────────────────────────
 
 export function useLoans() {
@@ -108,6 +155,27 @@ export function useMarkLoanPaid() {
   });
 }
 
+/** Marks several loans paid (or open again) in one go: "Settle all" for a person, and its Undo. */
+export function useSetLoansPaid() {
+  const qc = useQueryClient();
+  const { user } = useAuth();
+
+  return useMutation({
+    mutationFn: async ({ ids, is_paid }: { ids: string[]; is_paid: boolean }) => {
+      if (!user) throw new Error("Not authenticated");
+      if (!ids.length) return;
+      const { error } = await supabase
+        .from("loans")
+        .update({ is_paid, paid_date: is_paid ? format(new Date(), "yyyy-MM-dd") : null })
+        .in("id", ids);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: QK });
+    },
+  });
+}
+
 // ─── Update ───────────────────────────────────────────────────────────────────
 // CORRECT FINANCIAL LOGIC:
 // Update the loan record directly. No income/expense manipulation needed.
@@ -129,6 +197,8 @@ export function useUpdateLoan() {
         loan_date?: string;
         due_date?: string | null;
         note?: string | null;
+        is_paid?: boolean;
+        paid_date?: string | null;
       };
     }) => {
       if (!user) throw new Error("Not authenticated");

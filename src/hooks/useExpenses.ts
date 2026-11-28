@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { startOfMonth, endOfMonth, format, subMonths } from "date-fns";
+import { startOfMonth, endOfMonth, format, subDays, subMonths } from "date-fns";
 import { CustomCategory } from "./useCustomCategories";
 
 export interface SubCategory {
@@ -175,6 +175,8 @@ export const EXPENSE_CATEGORIES: ParentCategory[] = [
     color: "hsl(15, 80%, 55%)",
     emoji: "🤝",
     subcategories: [
+      { id: "treat",          label: "Treat",                 emoji: "🍔" },
+      { id: "party",          label: "Party",                 emoji: "🎉" },
       { id: "gifts",          label: "Gifts",                 emoji: "🎁" },
       { id: "charity",        label: "Charity / Donations",   emoji: "❤️" },
       { id: "social-outing",  label: "Social Outings",        emoji: "🥂" },
@@ -386,6 +388,39 @@ export function useExpenses(month: Date) {
     },
     enabled: !!user,
   });
+}
+
+/** Days of history the "most used" categories are counted over. */
+export const TOP_CATEGORIES_DAYS = 90;
+
+/** Your categories, most used first, counted over the last TOP_CATEGORIES_DAYS days. Feeds the quick-pick chips. */
+export function useTopCategories() {
+  const { user } = useAuth();
+  const since = format(subDays(new Date(), TOP_CATEGORIES_DAYS), "yyyy-MM-dd");
+  return useQuery({
+    queryKey: ["expenses", user?.id, "top-categories", since],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("expenses")
+        .select("category")
+        .gte("date", since)
+        .limit(2000);
+      if (error) throw error;
+      return rankCategories((data ?? []).map((r) => r.category as string));
+    },
+    enabled: !!user,
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
+/** Most frequent first; ties keep the order first seen. Uncategorized never counts as a suggestion. */
+export function rankCategories(categories: string[]): string[] {
+  const counts = new Map<string, number>();
+  for (const c of categories) {
+    if (!c || c === "other:uncategorized") continue;
+    counts.set(c, (counts.get(c) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]).map(([c]) => c);
 }
 
 export function usePrevMonthExpenses(month: Date) {

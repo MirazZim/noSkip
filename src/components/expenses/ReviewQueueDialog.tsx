@@ -1,23 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { format, isToday, isYesterday, parseISO } from "date-fns";
-import { CalendarDays, Check, ClipboardPaste, Hand, Loader2, MessageSquareText, PartyPopper, Trash2, Undo2, X } from "lucide-react";
+import { CalendarDays, Check, ChevronLeft, ClipboardPaste, Hand, HandCoins, Loader2, MessageSquareText, PartyPopper, Pencil, Trash2, Undo2, X } from "lucide-react";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CardStack, type CardStackHandle, type StackItem } from "@/components/ui/card-stack";
-import { CategoryPickerPanel, CategoryPill, IOS_FONT } from "@/components/expenses/CategoryPickerPanel";
-import { getCategoryColor, getCategoryDisplayLabel } from "@/hooks/useExpenses";
+import { CategoryField, CategoryPickerPanel, IOS_FONT } from "@/components/expenses/CategoryPickerPanel";
+import { getCategoryColor, getCategoryDisplayLabel, useTopCategories } from "@/hooks/useExpenses";
 import { INCOME_SOURCES } from "@/hooks/useIncomes";
 import { useCustomCategories } from "@/hooks/useCustomCategories";
 import { useCurrency } from "@/hooks/useCurrency";
+import { findLoanPerson, loanPeople, normalizePersonName, useLoans } from "@/hooks/useLoans";
 import {
   findRule, providerLabel,
   usePendingExpenses, useReviewSms, useMerchantRules,
   useConfirmSmsExpense, useConfirmAllSmsExpenses, useDismissSmsExpense, useUndoDismissSmsExpense,
   useLogSmsAsExpense, useLogSmsAsIncome, useIgnoreSms, useUndoIgnoreSms, useIngestSms,
-  type IgnoreUndo, type MerchantRule, type PendingExpense, type SmsMessage,
+  useMoveSmsExpenseToLoan, useUndoSmsExpenseToLoan,
+  type IgnoreUndo, type LoanMoveUndo, type MerchantRule, type PendingExpense, type SmsMessage,
 } from "@/hooks/useSmsImport";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -35,6 +37,8 @@ interface Removed {
   title: string;
   detail: string;
   undo: () => Promise<unknown>;
+  /** "loan" when the card was moved to loans rather than thrown away */
+  kind?: "removed" | "loan";
   /** Restarts the countdown when the same card is removed again. */
   at: number;
 }
@@ -109,9 +113,10 @@ export function ReviewQueueDialog({ open, onOpenChange }: Props) {
   const { formatAmount } = useCurrency();
   const undoDismiss = useUndoDismissSmsExpense();
   const undoIgnore = useUndoIgnoreSms();
+  const undoLoan = useUndoSmsExpenseToLoan();
   const [removed, setRemoved] = useState<Removed | null>(null);
-  const offerUndo = (id: string, title: string, detail: string, undo: () => Promise<unknown>) =>
-    setRemoved({ id, title, detail, undo, at: Date.now() });
+  const offerUndo = (id: string, title: string, detail: string, undo: () => Promise<unknown>, kind: Removed["kind"] = "removed") =>
+    setRemoved({ id, title, detail, undo, kind, at: Date.now() });
 
   // Only the latest removal can be undone; it expires after UNDO_MS
   useEffect(() => {
@@ -141,6 +146,10 @@ export function ReviewQueueDialog({ open, onOpenChange }: Props) {
   // Per-expense category choice, seeded with the importer's suggestion
   const [choices, setChoices] = useState<Record<string, string>>({});
   const categoryOf = (e: PendingExpense) => choices[e.id] ?? e.category;
+  // Per-expense amount fix; only sent when it differs from what the SMS said
+  const [amounts, setAmounts] = useState<Record<string, number>>({});
+  const amountOf = (e: PendingExpense) => amounts[e.id] ?? e.amount;
+  const amountPatch = (e: PendingExpense) => (amountOf(e) !== e.amount ? { amount: amountOf(e) } : {});
 
   const confirmAll = useConfirmAllSmsExpenses();
   const pendingLeft = items.filter((i): i is Extract<Item, { type: "expense" }> => i.type === "expense");
@@ -148,7 +157,7 @@ export function ReviewQueueDialog({ open, onOpenChange }: Props) {
   const handleConfirmAll = async () => {
     try {
       await confirmAll.mutateAsync(
-        pendingLeft.map((i) => ({ expenseId: i.expense.id, category: categoryOf(i.expense) })),
+        pendingLeft.map((i) => ({ expenseId: i.expense.id, category: categoryOf(i.expense), ...amountPatch(i.expense) })),
       );
       toast.success(`Confirmed ${pendingLeft.length} payment${pendingLeft.length > 1 ? "s" : ""}`);
       pendingLeft.forEach((i) => markDone(i.id));
@@ -158,6 +167,8 @@ export function ReviewQueueDialog({ open, onOpenChange }: Props) {
   };
 
   const { data: customCategories = [] } = useCustomCategories();
+  // Quick-pick chips: the categories you spend on most often
+  const { data: usual = [] } = useTopCategories();
   const accentOf = (item: Item | undefined): string => {
     if (!item) return AMBER;
     if (item.type === "expense") return getCategoryColor(categoryOf(item.expense), customCategories);
@@ -173,13 +184,23 @@ export function ReviewQueueDialog({ open, onOpenChange }: Props) {
         expense={item.expense}
         category={categoryOf(item.expense)}
         onCategoryChange={(c) => setChoices((prev) => ({ ...prev, [item.id]: c }))}
+        amount={amountOf(item.expense)}
+        onAmountChange={(n) => setAmounts((prev) => ({ ...prev, [item.id]: n }))}
         rule={findRule(rules, item.expense.sms?.merchant_key)}
+        suggestions={usual}
         onDone={(direction) => finish(item.id, direction)}
         onDismissed={(message, undo) =>
           offerUndo(
             item.id, message,
             `${formatAmount(item.expense.amount)} · ${item.expense.sms?.merchant ?? item.expense.note ?? "Payment"}`,
             () => undoDismiss.mutateAsync({ expense: item.expense, undo }),
+          )}
+        onMovedToLoan={(person, amount, undo) =>
+          offerUndo(
+            item.id, undo.created ? `Moved to loans · ${person}` : `Added to ${person}'s loan`,
+            `${formatAmount(amount)} · ${item.expense.sms?.merchant ?? item.expense.note ?? "Payment"}`,
+            () => undoLoan.mutateAsync({ expense: item.expense, undo }),
+            "loan",
           )}
       />
     ) : (
@@ -197,6 +218,7 @@ export function ReviewQueueDialog({ open, onOpenChange }: Props) {
             ].filter(Boolean).join(" · "),
             () => undoIgnore.mutateAsync({ sms: item.sms, undo }),
           )}
+        suggestions={usual}
       />
     ),
   }));
@@ -242,7 +264,7 @@ export function ReviewQueueDialog({ open, onOpenChange }: Props) {
           // Room above/left for the fanned cards peeking out behind the top one
           <div className="glass-scene relative isolate pl-3 pr-1 pt-4">
             <GlassAmbient accent={accent} />
-            <div className="h-[27rem]">
+            <div className="h-[28rem]">
               <CardStack
                 ref={stackRef}
                 items={stackItems}
@@ -300,14 +322,18 @@ export function ReviewQueueDialog({ open, onOpenChange }: Props) {
 function UndoBar({ removed, onUndo }: { removed: Removed; onUndo: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const { title, detail } = removed;
+  const isLoan = removed.kind === "loan";
   return (
     <div
       role="status"
       className="relative flex items-center gap-3 overflow-hidden rounded-[22px] border border-foreground/10 bg-foreground/[0.05] py-2.5 pl-2.5 pr-2 backdrop-blur-xl"
       style={{ boxShadow: GLASS_EDGE, animation: "undoIn 0.25s ease both" }}
     >
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-destructive/10 text-destructive">
-        <Trash2 className="h-4 w-4" />
+      <div className={cn(
+        "flex h-10 w-10 shrink-0 items-center justify-center rounded-full",
+        isLoan ? "bg-emerald-500/10 text-emerald-500" : "bg-destructive/10 text-destructive",
+      )}>
+        {isLoan ? <HandCoins className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
       </div>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold">{title}</p>
@@ -326,7 +352,7 @@ function UndoBar({ removed, onUndo }: { removed: Removed; onUndo: () => Promise<
       </button>
       <div
         aria-hidden
-        className="undo-toast-bar absolute bottom-0 left-0 h-[3px] w-full origin-left bg-destructive/70"
+        className={cn("undo-toast-bar absolute bottom-0 left-0 h-[3px] w-full origin-left", isLoan ? "bg-emerald-500/70" : "bg-destructive/70")}
         style={{ animation: `undoDrain ${UNDO_MS}ms linear forwards` }}
       />
       <style>{`
@@ -392,7 +418,7 @@ function GlassAmbient({ accent }: { accent: string }) {
 function CardFace({ accent, children }: { accent: string; children: React.ReactNode }) {
   return (
     <div
-      className="glass-face relative h-full overflow-y-auto p-5"
+      className="glass-face relative h-full overflow-hidden p-5"
       style={{
         fontFamily: IOS_FONT,
         borderRadius: 26,
@@ -409,7 +435,7 @@ function CardFace({ accent, children }: { accent: string; children: React.ReactN
           background: `linear-gradient(180deg, hsl(0 0% 100% / 0.1) 0%, hsl(0 0% 100% / 0.02) 28%, transparent 50%), radial-gradient(110% 60% at 50% 0%, ${tint(accent, 0.08)}, transparent 65%)`,
         }}
       />
-      <div className="relative z-10 flex min-h-full flex-col gap-4">{children}</div>
+      <div className="relative z-10 flex h-full flex-col gap-3">{children}</div>
     </div>
   );
 }
@@ -438,8 +464,8 @@ function Amount({ text }: { text: string }) {
       {/* read (and found) as one figure; the styled split below is visual only */}
       <span className="sr-only">{text}</span>
       <span aria-hidden className="flex items-center justify-center gap-1">
-        {sym && <span className="text-[2rem] font-medium text-muted-foreground/80">{sym.trim()}</span>}
-        <span className="text-[3.6rem] font-semibold tracking-[-0.04em]">{whole}</span>
+        {sym && <span className="text-[1.8rem] font-medium text-muted-foreground/80">{sym.trim()}</span>}
+        <span className="text-[3.3rem] font-semibold tracking-[-0.04em]">{whole}</span>
         {frac && <span className="self-end pb-2 text-[1.5rem] font-semibold text-muted-foreground">{frac}</span>}
       </span>
     </p>
@@ -494,14 +520,18 @@ function WhenLine({ iso }: { iso: string | null | undefined }) {
 // ─── Pending expense ──────────────────────────────────────────────────────────
 
 function ExpenseCard({
-  expense, category, onCategoryChange, rule, onDone, onDismissed,
+  expense, category, onCategoryChange, amount, onAmountChange, rule, onDone, onDismissed, onMovedToLoan, suggestions,
 }: {
+  suggestions: string[];
   expense: PendingExpense;
   category: string;
   onCategoryChange: (c: string) => void;
+  amount: number;
+  onAmountChange: (n: number) => void;
   rule: MerchantRule | null;
   onDone: (direction: Direction) => Promise<void>;
   onDismissed: (message: string, undo: IgnoreUndo) => void;
+  onMovedToLoan: (person: string, amount: number, undo: LoanMoveUndo) => void;
 }) {
   const { formatAmount } = useCurrency();
   const { data: customCategories = [] } = useCustomCategories();
@@ -510,13 +540,17 @@ function ExpenseCard({
   const merchant = expense.sms?.merchant ?? expense.note ?? "Payment";
   const busy = confirm.isPending || dismiss.isPending;
   const accent = getCategoryColor(category, customCategories);
-  const [picking, setPicking] = useState(false);
+  const [view, setView] = useState<"card" | "category" | "loan">("card");
+  const [editingAmount, setEditingAmount] = useState(false);
   // The importer's note is usually "MERCHANT · provider": only show it when it says something new
   const extraNote = expense.note && !expense.note.toLowerCase().startsWith(merchant.toLowerCase()) ? expense.note : null;
 
   const handleConfirm = async () => {
     try {
-      const learned = await confirm.mutateAsync({ expenseId: expense.id, category });
+      const learned = await confirm.mutateAsync({
+        expenseId: expense.id, category,
+        ...(amount !== expense.amount ? { amount } : {}),
+      });
       const wasAuto = rule?.auto_confirm && rule.category === category;
       if (learned?.auto_confirm && !wasAuto) {
         toast.success(`${expense.sms?.merchant ?? "This merchant"} is on autopilot now`, {
@@ -541,14 +575,30 @@ function ExpenseCard({
     }
   };
 
-  if (picking) {
+  if (view === "category") {
     return (
       <CardFace accent={accent}>
         <CategoryPickerPanel
           value={category}
           onChange={onCategoryChange}
           customCategories={customCategories}
-          onClose={() => setPicking(false)}
+          onClose={() => setView("card")}
+        />
+      </CardFace>
+    );
+  }
+
+  if (view === "loan") {
+    return (
+      <CardFace accent={EMERALD}>
+        <LoanPanel
+          expense={expense}
+          amount={amount}
+          onBack={() => setView("card")}
+          onSaved={async (person, saved, undo) => {
+            onMovedToLoan(person, saved, undo);
+            await onDone(KEEP);
+          }}
         />
       </CardFace>
     );
@@ -561,27 +611,71 @@ function ExpenseCard({
         source={expense.sms ? providerLabel(expense.sms.provider) : "SMS"}
       />
 
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 py-1">
-        <div className="flex flex-col items-center gap-2.5">
-          <Amount text={formatAmount(expense.amount)} />
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3">
+        <div className="flex flex-col items-center gap-2">
+          {editingAmount ? (
+            <AmountEditor
+              initial={amount}
+              onDone={(n) => {
+                if (n !== null) onAmountChange(n);
+                setEditingAmount(false);
+              }}
+            />
+          ) : (
+            <div className="relative">
+              <Amount text={formatAmount(amount)} />
+              <button
+                onClick={() => setEditingAmount(true)}
+                disabled={busy}
+                aria-label="Edit amount"
+                title="Edit amount"
+                className="absolute -right-9 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-foreground/[0.07] text-muted-foreground transition-colors hover:bg-foreground/[0.14] hover:text-foreground active:scale-90"
+              >
+                <Pencil className="h-3.5 w-3.5" strokeWidth={2.25} />
+              </button>
+            </div>
+          )}
+          {/* One line under the figure: what the SMS said if you changed it, else the importer's note */}
+          {amount !== expense.amount && !editingAmount ? (
+            <p className="text-[12px] leading-4 text-muted-foreground">
+              SMS said <span className="line-through tabular-nums">{formatAmount(expense.amount)}</span>
+            </p>
+          ) : extraNote && (
+            <p className="max-w-[18rem] truncate text-[12px] leading-4 text-muted-foreground">{extraNote}</p>
+          )}
           <WhenLine iso={expense.sms?.txn_at ?? expense.created_at} />
         </div>
-        {extraNote && <p className="max-w-full truncate text-[13px] text-muted-foreground">{extraNote}</p>}
-        <CategoryPill value={category} customCategories={customCategories} onClick={() => setPicking(true)} />
+        <CategoryField
+          value={category}
+          onChange={onCategoryChange}
+          customCategories={customCategories}
+          onBrowse={() => setView("category")}
+          suggestions={suggestions}
+        />
       </div>
-
 
       <div>
         <Button className={cn(PRIMARY_BTN, "h-[52px] w-full")} onClick={handleConfirm} disabled={busy || !category}>
           {confirm.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
           Confirm
         </Button>
-        <div className="mt-1.5">
+        {/* Two quiet choices on one row, split by a hairline, so the card never needs to scroll */}
+        <div className="mt-1 flex items-center">
+          <button
+            className={cn(QUIET_LINK, "flex items-center justify-center gap-1.5 text-[15px] font-medium text-emerald-600 hover:text-emerald-500 dark:text-emerald-400")}
+            onClick={() => setView("loan")}
+            disabled={busy || editingAmount}
+          >
+            <HandCoins className="h-4 w-4" /> It's a loan
+          </button>
+          <span aria-hidden className="h-4 w-px shrink-0 bg-foreground/15" />
           <button className={DANGER_LINK} onClick={() => handleDismiss(false)} disabled={busy}>
             Not an expense
           </button>
+        </div>
+        <div>
           {expense.sms?.merchant_key && (
-            <button className={cn(QUIET_LINK, "text-[11px]")} onClick={() => handleDismiss(true)} disabled={busy}>
+            <button className={cn(QUIET_LINK, "py-0.5 text-[11px]")} onClick={() => handleDismiss(true)} disabled={busy}>
               Never track payments to {merchant}
             </button>
           )}
@@ -591,12 +685,237 @@ function ExpenseCard({
   );
 }
 
+/** Inline amount edit: Enter or tapping away saves, Escape cancels. Calls onDone(null) to keep the old value. */
+function AmountEditor({ initial, onDone }: { initial: number; onDone: (n: number | null) => void }) {
+  const [text, setText] = useState(String(initial));
+  const commit = () => {
+    const n = Number.parseFloat(text.replace(/,/g, ""));
+    if (!Number.isFinite(n) || n <= 0) { toast.error("Enter an amount above zero"); onDone(null); return; }
+    onDone(Math.round(n * 100) / 100);
+  };
+  return (
+    <Input
+      autoFocus
+      inputMode="decimal"
+      aria-label="Amount"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") { e.preventDefault(); commit(); }
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onDone(null); }
+      }}
+      className="h-16 w-48 rounded-2xl text-center text-[2.2rem] font-semibold tabular-nums tracking-[-0.03em]"
+    />
+  );
+}
+
+// ─── Move to loans ────────────────────────────────────────────────────────────
+// For money that left the account but isn't spending: lent to someone.
+// The expense row is replaced by a "lent" loan. If you've lent to that person
+// before ("ridu bhai" finds "Ridu Bhai"), it's added to their open loan instead.
+
+function LoanPanel({
+  expense, amount, onBack, onSaved,
+}: {
+  expense: PendingExpense;
+  amount: number;
+  onBack: () => void;
+  onSaved: (person: string, amount: number, undo: LoanMoveUndo) => Promise<void>;
+}) {
+  const move = useMoveSmsExpenseToLoan();
+  const { formatAmount } = useCurrency();
+  const { data: loans = [] } = useLoans();
+  const people = useMemo(() => loanPeople(loans, "lent"), [loans]);
+  const direction = "lent" as const;
+  const [person, setPerson] = useState(expense.sms?.is_person ? expense.sms.merchant ?? "" : "");
+  const [amountText, setAmountText] = useState(String(amount));
+  const [due, setDue] = useState("");
+  // Escape hatch: same person, but you want this tracked on its own
+  const [separate, setSeparate] = useState(false);
+  const loanDate = (() => {
+    try { return format(parseISO(expense.sms?.txn_at ?? expense.date), "yyyy-MM-dd"); } catch { return expense.date; }
+  })();
+
+  const match = findLoanPerson(people, person);
+  const topUp = !separate && match?.openLoan ? match : null;
+  const value = Number.parseFloat(amountText.replace(/,/g, ""));
+  const adding = Number.isFinite(value) && value > 0 ? value : 0;
+
+  // Names you've lent to before: open balances first, filtered as you type.
+  // Once the name is someone you know, the choice is made: no more chips
+  // (otherwise "Ridu bhai" keeps offering "Ridu bhai and other bhai brothers").
+  const typed = normalizePersonName(person);
+  const suggestions = match
+    ? []
+    : people.filter((p) => !typed || normalizePersonName(p.name).includes(typed)).slice(0, 6);
+
+  const handleSave = async () => {
+    const name = (match?.name ?? person).trim();
+    if (!name) { toast.error("Who did you lend it to?"); return; }
+    if (!Number.isFinite(value) || value <= 0) { toast.error("Enter the amount"); return; }
+    try {
+      const undo = await move.mutateAsync({
+        expense,
+        loan: { person_name: name, amount: value, direction, loan_date: loanDate, due_date: due || null },
+        addTo: topUp?.openLoan ? { id: topUp.openLoan.id } : null,
+      });
+      toast.success(topUp ? `${name} now owes you ${formatAmount(topUp.open + value)} in total` : `${name} owes you`);
+      await onSaved(name, value, undo);
+    } catch (err) {
+      const e = err as { code?: string; message?: string };
+      // PGRST202 / 42883: the database doesn't have move_sms_expense_to_loan yet
+      if (e?.code === "PGRST202" || e?.code === "42883") {
+        toast.error("Couldn't move it to loans", {
+          description: "The database needs updating first: apply the latest Supabase migrations. Nothing was changed.",
+        });
+      } else {
+        toast.error("Couldn't move it to loans", { description: e?.message ? `${e.message}. Nothing was changed.` : undefined });
+      }
+    }
+  };
+
+  return (
+    <>
+      <div className="flex items-center gap-2">
+        <button
+          onClick={onBack}
+          aria-label="Back"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-muted-foreground hover:text-foreground active:scale-90"
+        >
+          <ChevronLeft className="h-4 w-4" strokeWidth={2.5} />
+        </button>
+        <div className="min-w-0">
+          <p className="text-[17px] font-semibold tracking-[-0.01em]">Move to loans</p>
+          <p className="truncate text-[12px] text-muted-foreground">Money you lent, not money you spent</p>
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <Input
+          autoFocus={!person}
+          value={person}
+          onChange={(e) => { setPerson(e.target.value); setSeparate(false); }}
+          placeholder="Who did you lend to?"
+          aria-label="Person"
+          autoComplete="off"
+          className="h-11 rounded-xl text-base"
+        />
+
+        {/* People you've lent to before, one line, tap to fill in */}
+        {suggestions.length > 0 && (
+          <div className="flex h-8 flex-wrap gap-x-1.5 gap-y-4 overflow-hidden" aria-label="People you've lent to">
+            {suggestions.map((p) => (
+              <button
+                key={p.name}
+                type="button"
+                onClick={() => { setPerson(p.name); setSeparate(false); }}
+                className="flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/[0.08] pl-1 pr-3 text-[13px] font-medium transition-transform active:scale-95"
+              >
+                <span aria-hidden className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500/20 text-[11px] font-bold text-emerald-600 dark:text-emerald-300">
+                  {p.name.trim()[0]?.toUpperCase()}
+                </span>
+                {p.name}
+                {p.open > 0 && <span className="tabular-nums text-muted-foreground">{formatAmount(p.open)}</span>}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Same person as before: this adds to what they already owe */}
+        {match?.openLoan && (
+          <div
+            role="status"
+            className={cn(
+              "flex items-center gap-2.5 rounded-2xl border px-3 py-2 transition-colors",
+              topUp ? "border-emerald-500/35 bg-emerald-500/10" : "border-foreground/10 bg-foreground/[0.04]",
+            )}
+          >
+            <HandCoins className={cn("h-4 w-4 shrink-0", topUp ? "text-emerald-500" : "text-muted-foreground")} />
+            <p className="min-w-0 flex-1 text-[13px] leading-snug">
+              {topUp && match.openCount > 1 ? (
+                // Several open loans: say which one changes, and what they owe in total
+                <>
+                  Adds to {match.name}'s latest loan:{" "}
+                  <span className="tabular-nums text-muted-foreground">{formatAmount(Number(match.openLoan.amount))}</span>
+                  {" → "}
+                  <span className="font-semibold tabular-nums">{formatAmount(Number(match.openLoan.amount) + adding)}</span>
+                  <span className="block text-[12px] text-muted-foreground">
+                    Owes {formatAmount(match.open + adding)} in total, over {match.openCount} loans
+                  </span>
+                </>
+              ) : topUp ? (
+                <>
+                  Adds to {match.name}'s loan:{" "}
+                  <span className="tabular-nums text-muted-foreground">{formatAmount(match.open)}</span>
+                  {" → "}
+                  <span className="font-semibold tabular-nums">{formatAmount(match.open + adding)}</span>
+                </>
+              ) : (
+                <>A new loan, separate from the {formatAmount(match.open)} {match.name} owes</>
+              )}
+            </p>
+            <button
+              type="button"
+              onClick={() => setSeparate((v) => !v)}
+              className="shrink-0 text-[12px] font-medium text-primary active:opacity-50"
+            >
+              {topUp ? "Keep separate" : "Add to it"}
+            </button>
+          </div>
+        )}
+
+        <div className="relative">
+          <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-muted-foreground">
+            Amount
+          </span>
+          <Input
+            inputMode="decimal"
+            value={amountText}
+            onChange={(e) => setAmountText(e.target.value)}
+            aria-label="Loan amount"
+            className="h-11 rounded-xl pl-[4.5rem] text-base font-semibold tabular-nums"
+          />
+        </div>
+        {/* A top-up keeps the existing loan's due date */}
+        {!topUp && (
+          <label className="flex items-center gap-2">
+            <span className="shrink-0 text-xs font-bold text-muted-foreground">Due back</span>
+            <Input
+              type="date"
+              value={due}
+              min={loanDate}
+              onChange={(e) => setDue(e.target.value)}
+              aria-label="Due date (optional)"
+              className="h-10 rounded-xl text-sm"
+            />
+          </label>
+        )}
+      </div>
+
+      <p className="mt-auto text-[11px] leading-snug text-muted-foreground">
+        Paying back money you borrowed? Mark that loan paid in Loans, then tap Not an expense.
+      </p>
+      <Button
+        className={cn(PRIMARY_BTN, "h-[52px] w-full from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 shadow-[0_8px_22px_-8px_rgba(16,185,129,0.7),inset_0_1px_0_rgba(255,255,255,0.28)]")}
+        onClick={handleSave}
+        disabled={move.isPending}
+      >
+        {move.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <HandCoins className="h-4 w-4" />}
+        {topUp ? `Add to ${topUp.name}` : "Save as loan"}
+      </Button>
+    </>
+  );
+}
+
 // ─── SMS that needs a decision ────────────────────────────────────────────────
 
 function SmsReviewCard({
-  sms, onDone, onIgnored,
+  sms, onDone, onIgnored, suggestions,
 }: {
   sms: SmsMessage;
+  suggestions: string[];
   onDone: (direction: Direction) => Promise<void>;
   onIgnored: (message: string, undo: IgnoreUndo) => void;
 }) {
@@ -613,6 +932,7 @@ function SmsReviewCard({
   const [category, setCategory] = useState("other:uncategorized");
   const [source, setSource] = useState<string>("Other");
   const [picking, setPicking] = useState(false);
+  const [showSms, setShowSms] = useState(false);
   const date = (() => { try { return format(parseISO(sms.txn_at), "yyyy-MM-dd"); } catch { return format(new Date(), "yyyy-MM-dd"); } })();
   const who = sms.merchant ?? providerLabel(sms.provider);
   const headline = isCredit ? "Money in" : isForeign ? "Foreign-currency charge" : "Couldn't read this one";
@@ -654,28 +974,49 @@ function SmsReviewCard({
     );
   }
 
+  // The original message gets the whole card face instead of unfolding inside it (cards don't scroll)
+  if (showSms) {
+    return (
+      <CardFace accent={accent}>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowSms(false)}
+            aria-label="Back"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-muted-foreground hover:text-foreground active:scale-90"
+          >
+            <ChevronLeft className="h-4 w-4" strokeWidth={2.5} />
+          </button>
+          <p className="text-[17px] font-semibold tracking-[-0.01em]">The SMS</p>
+          <span className="ml-auto text-[13px] text-muted-foreground">{whenLabel(sms.txn_at)}</span>
+        </div>
+        <p className="line-clamp-[14] whitespace-pre-wrap rounded-2xl border border-foreground/10 bg-foreground/[0.05] p-3 font-mono text-[12px] leading-relaxed">
+          {sms.raw_text}
+        </p>
+      </CardFace>
+    );
+  }
+
   return (
     <CardFace accent={accent}>
       <CardHeader chip={headline} chipColor={accent} when={whenLabel(sms.txn_at)} />
 
-      <div className="space-y-1">
+      <div className="space-y-0.5">
         {sms.amount !== null && (
           <p className="text-3xl font-black tabular-nums tracking-tight">
             {sms.currency} {sms.amount.toLocaleString("en-US", { maximumFractionDigits: 2 })}
           </p>
         )}
-        <p className="text-sm font-semibold truncate">
-          {isCredit ? "from " : ""}{who} · {providerLabel(sms.provider)}
-        </p>
-        <details>
-          <summary className="cursor-pointer text-[11px] text-muted-foreground select-none">Show SMS</summary>
-          <p className="mt-1.5 whitespace-pre-wrap rounded-2xl border border-foreground/10 bg-foreground/[0.05] p-2.5 font-mono text-[11px] leading-relaxed">
-            {sms.raw_text}
+        <div className="flex items-baseline gap-2">
+          <p className="min-w-0 flex-1 truncate text-sm font-semibold">
+            {isCredit ? "from " : ""}{who} · {providerLabel(sms.provider)}
           </p>
-        </details>
+          <button onClick={() => setShowSms(true)} className="shrink-0 text-[12px] font-medium text-primary active:opacity-50">
+            Show SMS
+          </button>
+        </div>
       </div>
 
-      <div className="mt-auto space-y-3">
+      <div className="mt-auto space-y-2">
         <div className="flex gap-1 rounded-full border border-foreground/10 bg-foreground/[0.05] p-1 backdrop-blur-xl">
           {(["expense", "income"] as const).map((m) => (
             <button
@@ -700,14 +1041,21 @@ function SmsReviewCard({
             <Input
               inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)}
               placeholder="0" aria-label="Amount (BDT)"
-              className="h-11 rounded-xl pl-12 text-base font-semibold tabular-nums"
+              className="h-10 rounded-xl pl-12 text-base font-semibold tabular-nums"
             />
           </div>
           {mode === "expense" ? (
-            <CategoryPill value={category} customCategories={customCategories} onClick={() => setPicking(true)} />
+            <CategoryField
+              value={category}
+              onChange={setCategory}
+              customCategories={customCategories}
+              onBrowse={() => setPicking(true)}
+              suggestions={suggestions}
+              railAtRest={false}
+            />
           ) : (
             <Select value={source} onValueChange={setSource}>
-              <SelectTrigger aria-label="Income source" className="h-11 rounded-xl"><SelectValue /></SelectTrigger>
+              <SelectTrigger aria-label="Income source" className="h-12 rounded-[18px]"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {INCOME_SOURCES.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}
               </SelectContent>
@@ -715,8 +1063,8 @@ function SmsReviewCard({
           )}
         </div>
         {isForeign && (
-          <p className="text-xs text-muted-foreground">
-            Charged in {sms.currency}. Enter the BDT amount from your card statement.
+          <p className="truncate text-[11px] leading-4 text-muted-foreground">
+            Charged in {sms.currency}. Enter the BDT amount from your statement.
           </p>
         )}
       </div>
@@ -726,14 +1074,22 @@ function SmsReviewCard({
           {(logExpense.isPending || logIncome.isPending) ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
           Save {mode}
         </Button>
-        <div className="mt-2">
+        <div className="mt-1 flex items-center">
           <button className={DANGER_LINK} onClick={() => handleIgnore(false)} disabled={busy}>
             Ignore
           </button>
           {sms.merchant_key && (
-            <button className={cn(QUIET_LINK, "text-[11px]")} onClick={() => handleIgnore(true)} disabled={busy}>
-              Always ignore {isCredit ? "money from" : "payments to"} {who}
-            </button>
+            <>
+              <span aria-hidden className="h-4 w-px shrink-0 bg-foreground/15" />
+              <button
+                className={cn(QUIET_LINK, "truncate px-1 text-[12px]")}
+                onClick={() => handleIgnore(true)}
+                disabled={busy}
+                aria-label={`Always ignore ${isCredit ? "money from" : "payments to"} ${who}`}
+              >
+                Always ignore
+              </button>
+            </>
           )}
         </div>
       </div>

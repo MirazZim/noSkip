@@ -6,7 +6,8 @@ import { openReviewQueue, usePendingExpenses, useReviewSms } from "@/hooks/useSm
 // number changes. Hidden when nothing is waiting.
 const BADGE_RED = "#ff3b30";
 
-export function SmsInboxButton() {
+/** `bare`: no button chrome of its own, for use inside a glass toolbar. */
+export function SmsInboxButton({ bare = false }: { bare?: boolean } = {}) {
   const { data: pending = [] } = usePendingExpenses();
   const { data: reviewSms = [] } = useReviewSms();
   const count = pending.length + reviewSms.length;
@@ -17,10 +18,11 @@ export function SmsInboxButton() {
       onClick={openReviewQueue}
       title={unread ? `${count} SMS payment${count > 1 ? "s" : ""} to confirm` : "SMS payments: confirm or paste"}
       aria-label={unread ? `SMS payments, ${count} unread` : "SMS payments"}
-      className="relative flex h-9 w-9 items-center justify-center rounded-2xl transition-all active:scale-95"
+      className={bare
+        ? "relative flex h-10 w-10 items-center justify-center rounded-full transition-all hover:bg-foreground/[0.07] active:scale-95"
+        : "relative flex h-9 w-9 items-center justify-center rounded-2xl transition-all active:scale-95"}
       style={{
-        background: "hsl(var(--muted) / 0.6)",
-        border: "1px solid hsl(var(--border) / 0.5)",
+        ...(bare ? {} : { background: "hsl(var(--muted) / 0.6)", border: "1px solid hsl(var(--border) / 0.5)" }),
         color: unread ? "hsl(var(--foreground))" : "hsl(var(--muted-foreground))",
       }}
     >

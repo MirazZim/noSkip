@@ -18,10 +18,14 @@ const DURATION = "0.28s";
 function IncomeIcon({ source, color }: { source: string; color: string }) {
     return (
         <div
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl"
-            style={{ backgroundColor: hslAlpha(color, 0.13) }}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
+            aria-label={source}
+            style={{
+                background: `radial-gradient(circle at 34% 28%, hsl(0 0% 100% / 0.32), ${hslAlpha(color, 0.3)} 46%, ${hslAlpha(color, 0.12)} 72%)`,
+                boxShadow: `inset 0 1px 1px hsl(0 0% 100% / 0.4), inset 0 -5px 10px ${hslAlpha(color, 0.28)}, 0 8px 18px -10px ${color}`,
+            }}
         >
-            <TrendingUp className="h-4 w-4" style={{ color }} strokeWidth={2} />
+            <TrendingUp className="h-[18px] w-[18px]" style={{ color }} strokeWidth={2.25} />
         </div>
     );
 }
@@ -47,6 +51,7 @@ function SwipeRow({ inc, color, formatAmount, onEdit, openId, setOpenId }: Swipe
     const axisLocked = useRef<"h" | "v" | null>(null);
     const rowRef = useRef<HTMLDivElement>(null);
     const contentRef = useRef<HTMLDivElement>(null);
+    const trayRef = useRef<HTMLDivElement>(null);
 
     function commit(x: number, animated: boolean) {
         const row = rowRef.current;
@@ -55,6 +60,11 @@ function SwipeRow({ inc, color, formatAmount, onEdit, openId, setOpenId }: Swipe
         const t = animated ? `${DURATION} ${EASE}` : "none";
         row.style.transition = t;
         row.style.transform = `translateX(${x}px)`;
+        // The row is glass, so the Edit button behind it only shows while it's pulled aside
+        if (trayRef.current) {
+            trayRef.current.style.transition = animated ? `opacity ${DURATION} ${EASE}` : "none";
+            trayRef.current.style.opacity = x < 0 ? "1" : "0";
+        }
         content.style.transition = t;
         content.style.opacity = String(1 - (Math.abs(x) / ACTION_WIDTH) * 0.78);
     }
@@ -95,9 +105,9 @@ function SwipeRow({ inc, color, formatAmount, onEdit, openId, setOpenId }: Swipe
     }
 
     return (
-        <div className="relative overflow-hidden">
+        <div className="relative overflow-hidden rounded-[22px]">
             {/* Action tray — single Edit button opens the unified dialog (edit+delete inside) */}
-            <div className="absolute inset-y-0 right-0 flex" style={{ width: ACTION_WIDTH / 2 }}>
+            <div ref={trayRef} className="absolute inset-y-0 right-0 flex overflow-hidden rounded-r-[22px]" style={{ width: ACTION_WIDTH / 2, opacity: 0 }}>
                 <button
                     onPointerDown={(e) => { e.stopPropagation(); snapTo(false); onEdit(); }}
                     className="flex flex-1 flex-col items-center justify-center gap-1.5 bg-violet-500 text-white select-none active:brightness-90 transition-[filter]"
@@ -110,24 +120,18 @@ function SwipeRow({ inc, color, formatAmount, onEdit, openId, setOpenId }: Swipe
             {/* Sliding row */}
             <div
                 ref={rowRef}
-                className="group relative bg-card will-change-transform"
+                className="lg-card group relative rounded-[22px] will-change-transform sm:hover:-translate-y-0.5"
                 style={{ touchAction: "pan-y" }}
                 onTouchStart={onTouchStart}
                 onTouchMove={onTouchMove}
                 onTouchEnd={onTouchEnd}
                 onClick={() => { if (isOpen) snapTo(false); }}
             >
-                {/* Accent bar */}
-                <div
-                    className="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-full"
-                    style={{ backgroundColor: color }}
-                />
-
-                <div ref={contentRef} className="flex items-center gap-3 px-4 py-3.5">
+                <div ref={contentRef} className="flex items-center gap-3 px-3.5 py-3 sm:px-4">
                     <IncomeIcon source={inc.source} color={color} />
                     <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5">
-                            <p className="text-sm font-bold truncate leading-snug">{inc.source}</p>
+                            <p className="truncate text-[15px] font-semibold leading-snug tracking-[-0.01em]">{inc.source}</p>
                             <span
                                 className="shrink-0 text-[9px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded-full"
                                 style={{ backgroundColor: hslAlpha(color, 0.09), color }}
@@ -139,7 +143,7 @@ function SwipeRow({ inc, color, formatAmount, onEdit, openId, setOpenId }: Swipe
                             <p className="text-xs text-muted-foreground truncate mt-0.5">{inc.note}</p>
                         )}
                     </div>
-                    <span className="text-sm font-black tabular-nums shrink-0" style={{ color }}>
+                    <span className="shrink-0 text-[16px] font-semibold tabular-nums tracking-[-0.01em] transition-opacity sm:group-hover:opacity-0" style={{ color }}>
                         +{formatAmount(inc.amount)}
                     </span>
                 </div>
@@ -148,14 +152,15 @@ function SwipeRow({ inc, color, formatAmount, onEdit, openId, setOpenId }: Swipe
                 <div className="absolute right-3 top-1/2 -translate-y-1/2 hidden sm:flex items-center
           opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0
           transition-all duration-150 pointer-events-none group-hover:pointer-events-auto">
-                    <div className="flex gap-0.5 rounded-xl border border-border/70 bg-card/95 shadow-sm px-0.5 py-0.5 backdrop-blur-sm">
+                    <div className="lg-chip flex gap-0.5 rounded-full p-1">
                         <Button
                             variant="ghost"
                             size="icon"
-                            className="h-6 w-6 rounded-lg"
+                            className="h-8 w-8 rounded-full"
                             onClick={onEdit}
+                            aria-label="Edit"
                         >
-                            <Pencil className="h-3 w-3 text-muted-foreground" />
+                            <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
                         </Button>
                     </div>
                 </div>
@@ -180,8 +185,6 @@ export function IncomeList({ incomes, title }: IncomeListProps) {
         return INCOME_SOURCE_COLORS[source as IncomeSource] ?? "hsl(142, 72%, 45%)";
     }
 
-    const dayTotal = incomes.reduce((sum, i) => sum + i.amount, 0);
-
     if (!incomes.length) return null;
 
     return (
@@ -192,33 +195,15 @@ export function IncomeList({ incomes, title }: IncomeListProps) {
                 </p>
             )}
 
-            {/* Day income total */}
-            <div className="flex items-center justify-end mb-4">
-                <div className="relative group">
-                    <div className="absolute -inset-0.5 bg-emerald-500/20 rounded-full blur-lg opacity-0 group-hover:opacity-100 transition-all duration-500" />
-                    <div className="relative inline-flex items-center gap-3 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-4 py-2.5 shadow-sm backdrop-blur-sm">
-                        <div className="flex items-center justify-center w-5 h-5 rounded-full bg-emerald-500 text-white">
-                            <span className="text-[10px] font-black">↑</span>
-                        </div>
-                        <span className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                            Income
-                        </span>
-                        <span className="text-sm font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
-                            +{formatAmount(dayTotal)}
-                        </span>
-                    </div>
-                </div>
-            </div>
-
-            <p className="sm:hidden text-[10px] text-muted-foreground/35 text-right mb-1.5 select-none pr-1">
+            <p className="mb-1 select-none pr-2 text-right text-[11px] text-muted-foreground/50 sm:hidden">
                 ← swipe to edit
             </p>
 
-            <div className="rounded-2xl border border-border/60 overflow-hidden divide-y divide-border/40 shadow-sm">
+            <div className="space-y-2">
                 {incomes.map((inc, idx) => (
                     <div
                         key={inc.id}
-                        style={{ animation: "rowIn 0.3s ease both", animationDelay: `${idx * 35}ms` }}
+                        style={{ animation: "rowIn 0.45s cubic-bezier(0.32,0.72,0,1) both", animationDelay: `${idx * 45}ms` }}
                     >
                         <SwipeRow
                             inc={inc}
@@ -234,7 +219,7 @@ export function IncomeList({ incomes, title }: IncomeListProps) {
 
             <style>{`
         @keyframes rowIn {
-          from { opacity: 0; transform: translateY(6px); }
+          from { opacity: 0; transform: translateY(10px) scale(0.98); }
           to   { opacity: 1; transform: translateY(0); }
         }
       `}</style>

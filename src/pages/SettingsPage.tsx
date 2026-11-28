@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { AppLayout } from "@/components/AppLayout";
+import { LiquidTabs } from "@/components/glass/LiquidTabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { useCurrency, CURRENCIES } from "@/hooks/useCurrency";
@@ -45,7 +46,13 @@ export default function SettingsPage() {
         <h1 className="sr-only">Settings</h1>
         <ProfileHeader onLogout={handleLogout} />
 
-        <SegmentedTabs value={tab} onChange={selectTab} />
+        <LiquidTabs
+          ariaLabel="Settings sections"
+          hideIconsOnMobile
+          value={tab}
+          onChange={selectTab}
+          options={TABS.map(({ id, label, icon }) => ({ value: id, label, icon }))}
+        />
 
         <div key={tab} role="tabpanel" className="animate-in fade-in slide-in-from-bottom-2 pt-1 duration-300">
           {tab === "appearance" && <AppearanceTab />}
@@ -61,56 +68,6 @@ export default function SettingsPage() {
         </div>
       </div>
     </AppLayout>
-  );
-}
-
-// One track with a highlight that slides to the selected tab.
-function SegmentedTabs({ value, onChange }: { value: TabId; onChange: (id: TabId) => void }) {
-  const refs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
-  const [box, setBox] = useState<{ left: number; width: number } | null>(null);
-
-  useLayoutEffect(() => {
-    const measure = () => {
-      const el = refs.current[value];
-      if (el) setBox({ left: el.offsetLeft, width: el.offsetWidth });
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, [value]);
-
-  return (
-    <div
-      role="tablist"
-      className="relative grid grid-cols-4 rounded-full border border-border/60 bg-card/70 p-1 shadow-[inset_0_1px_0_hsl(var(--foreground)/0.04)] backdrop-blur-xl"
-    >
-      {box && (
-        <div
-          className="absolute inset-y-1 rounded-full bg-primary shadow-lg shadow-primary/30 transition-all duration-280 ease-spring motion-reduce:transition-none"
-          style={{ left: box.left, width: box.width }}
-          aria-hidden="true"
-        />
-      )}
-      {TABS.map(({ id, label, icon: Icon }) => {
-        const selected = value === id;
-        return (
-          <button
-            key={id}
-            ref={(el) => { refs.current[id] = el; }}
-            role="tab"
-            aria-selected={selected}
-            onClick={() => onChange(id)}
-            className={cn(
-              "relative z-10 flex items-center justify-center gap-1.5 rounded-full py-2.5 text-xs font-medium transition-colors sm:text-sm",
-              selected ? "text-primary-foreground" : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            <Icon className="hidden h-4 w-4 sm:block" />
-            {label}
-          </button>
-        );
-      })}
-    </div>
   );
 }
 

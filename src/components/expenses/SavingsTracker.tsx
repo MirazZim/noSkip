@@ -110,7 +110,7 @@ function SwipeableItem({ children, onEdit, onDelete }: SwipeItemProps) {
         </button>
       </div>
       <div
-        className="bg-card"
+        className="lg-solid bg-card"
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}

@@ -155,7 +155,7 @@ function SwipeableRow({ onEdit, onDelete, children, showEdit = true }: Swipeable
           transition: isDragging.current ? "none" : "transform 0.28s cubic-bezier(0.25, 1, 0.5, 1)",
           willChange: "transform",
         }}
-        className="relative bg-card"
+        className="lg-solid relative bg-card"
       >
         {children}
 

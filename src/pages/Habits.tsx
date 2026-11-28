@@ -29,7 +29,8 @@ import {
 } from "@/hooks/useHabits";
 import { useHabitReminders } from "@/hooks/useHabitReminders";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { LiquidTabs } from "@/components/glass/LiquidTabs";
 
 const XIcon = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -266,10 +267,16 @@ export default function Habits() {
 
         {/* Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-          <TabsList className="grid max-w-md grid-cols-2 mb-6 mx-auto">
-            <TabsTrigger value="habits">Habits</TabsTrigger>
-            <TabsTrigger value="analytics">Analytics</TabsTrigger>
-          </TabsList>
+          <LiquidTabs
+            ariaLabel="Habits sections"
+            className="mx-auto mb-6 max-w-md"
+            value={activeTab}
+            onChange={setActiveTab}
+            options={[
+              { value: "habits", label: "Habits" },
+              { value: "analytics", label: "Analytics" },
+            ]}
+          />
 
           <TabsContent value="habits" className="mt-0">
             {/* Body */}

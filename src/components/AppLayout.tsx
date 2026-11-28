@@ -36,7 +36,11 @@ const getPillStyle = (fi: number) => {
   return { left: `${center - w / 2}%`, width: `${w}%` };
 };
 
-export function AppLayout({ children }: { children: ReactNode }) {
+export function AppLayout({ children, backdrop }: {
+  children: ReactNode;
+  /** Painted behind the whole page, under the content and the glass (e.g. LiquidBackdrop). */
+  backdrop?: ReactNode;
+}) {
   const location = useLocation();
   // Pages with a list + detail split get the full laptop width.
   const isWidePage = location.pathname === "/habits";
@@ -128,7 +132,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="min-h-screen bg-background">
+    // isolate: lets a backdrop sit at z -1 above this background, below everything else
+    <div className="isolate min-h-screen bg-background">
+      {backdrop && (
+        <div aria-hidden className="pointer-events-none fixed inset-0 -z-10">{backdrop}</div>
+      )}
 
       {/* ── Floating navbar ── */}
       <header className="fixed top-4 left-4 right-4 z-50">

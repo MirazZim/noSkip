@@ -86,6 +86,8 @@ export const EXPENSE_CATEGORY_LABELS: Record<string, string> = {
   "education:edu-books": "Books / Materials",
   "education:exam-fees": "Exam Fees",
   "education:private-tutor": "Private Tutor / Coaching",
+  "social:treat": "Treat",
+  "social:party": "Party",
   "social:gifts": "Gifts",
   "social:charity": "Charity / Donations",
   "social:social-outing": "Social Outings",

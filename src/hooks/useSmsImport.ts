@@ -44,12 +44,13 @@ export interface SmsMessage {
   balance: number | null;
   txn_at: string;
   /** duplicate: the same payment already came in by the other channel (SMS ↔ email); see duplicate_of */
-  status: "expense" | "review" | "income" | "ignored" | "duplicate";
+  status: "expense" | "review" | "income" | "ignored" | "duplicate" | "loan";
   source?: "sms" | "email";
   card_last4?: string | null;
   duplicate_of?: string | null;
   expense_id: string | null;
   income_id: string | null;
+  loan_id?: string | null;
   created_at: string;
 }
 
@@ -230,14 +231,24 @@ function useInvalidateSms() {
     qc.invalidateQueries({ queryKey: ["incomes"] });
     qc.invalidateQueries({ queryKey: ["sms-messages"] });
     qc.invalidateQueries({ queryKey: ["merchant-rules"] });
+    qc.invalidateQueries({ queryKey: ["loans"] });
   };
+}
+
+/** The SMS amount was wrong (or included a fee you don't want counted): fix it before confirming. */
+async function setExpenseAmount(expenseId: string, amount: number | undefined) {
+  if (amount === undefined) return;
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error("Invalid amount");
+  const { error } = await db.from("expenses").update({ amount }).eq("id", expenseId);
+  if (error) throw error;
 }
 
 /** Confirms the expense and teaches the merchant rule (see confirm_sms_expense). */
 export function useConfirmSmsExpense() {
   const invalidate = useInvalidateSms();
   return useMutation({
-    mutationFn: async ({ expenseId, category }: { expenseId: string; category: string }) => {
+    mutationFn: async ({ expenseId, category, amount }: { expenseId: string; category: string; amount?: number }) => {
+      await setExpenseAmount(expenseId, amount);
       const { data, error } = await db.rpc("confirm_sms_expense", {
         p_expense_id: expenseId,
         p_category: category,
@@ -252,9 +263,10 @@ export function useConfirmSmsExpense() {
 export function useConfirmAllSmsExpenses() {
   const invalidate = useInvalidateSms();
   return useMutation({
-    mutationFn: async (items: { expenseId: string; category: string }[]) => {
+    mutationFn: async (items: { expenseId: string; category: string; amount?: number }[]) => {
       // Sequential so repeated merchants count up their rule one at a time
       for (const item of items) {
+        await setExpenseAmount(item.expenseId, item.amount);
         const { error } = await db.rpc("confirm_sms_expense", {
           p_expense_id: item.expenseId,
           p_category: item.category,
@@ -340,6 +352,104 @@ export function useUndoDismissSmsExpense() {
         if (smsErr) throw smsErr;
       }
       await restoreRule(user!.id, undo);
+    },
+    onSuccess: invalidate,
+  });
+}
+
+// ─── Move an SMS expense into loans ──────────────────────────────────────────
+// Money you lent from your bank looks exactly like a payment. Loans aren't
+// expenses (see useLoans), so the expense row goes and a loan takes its place.
+
+export interface SmsLoanInput {
+  person_name: string;
+  amount: number;
+  direction: "lent" | "borrowed";
+  loan_date: string;
+  due_date?: string | null;
+}
+
+/** An existing loan the money is added to, instead of starting a new one. */
+export interface LoanToTopUp {
+  id: string;
+}
+
+/**
+ * What a move changed, for Undo: a new loan is deleted; a topped-up loan gets
+ * its old amount and note back.
+ */
+export type LoanMoveUndo =
+  | { loanId: string; created: true }
+  | { loanId: string; created: false; before: { amount: number; note: string | null } };
+
+interface MoveResult {
+  loan_id: string;
+  created: boolean;
+  before_amount: number | string | null;
+  before_note: string | null;
+}
+
+/**
+ * One transaction on the server (move_sms_expense_to_loan): the loan is
+ * created or topped up, the expense removed and the SMS relinked, or nothing
+ * changes at all. The top-up adds to the loan's amount as stored in the
+ * database, never to a possibly stale copy held by the page.
+ */
+export function useMoveSmsExpenseToLoan() {
+  const invalidate = useInvalidateSms();
+  return useMutation({
+    mutationFn: async ({ expense, loan, addTo }: {
+      expense: PendingExpense;
+      loan: SmsLoanInput;
+      addTo?: LoanToTopUp | null;
+    }): Promise<LoanMoveUndo> => {
+      if (!loan.person_name.trim()) throw new Error("Who was it?");
+      if (!Number.isFinite(loan.amount) || loan.amount <= 0) throw new Error("Invalid amount");
+      const { data, error } = await db.rpc("move_sms_expense_to_loan", {
+        p_expense_id: expense.id,
+        p_person: loan.person_name.trim(),
+        p_amount: loan.amount,
+        p_loan_date: loan.loan_date,
+        p_due_date: loan.due_date ?? null,
+        p_add_to: addTo?.id ?? null,
+      });
+      if (error) throw error;
+      const r = data as MoveResult;
+      return r.created
+        ? { loanId: r.loan_id, created: true }
+        : { loanId: r.loan_id, created: false, before: { amount: Number(r.before_amount), note: r.before_note } };
+    },
+    // Refresh on failure too, so the page never keeps acting on numbers the server has moved past
+    onSettled: invalidate,
+  });
+}
+
+async function revertLoan(undo: LoanMoveUndo) {
+  if (undo.created === true) {
+    const { error } = await db.from("loans").delete().eq("id", undo.loanId);
+    if (error) throw error;
+  } else {
+    const { error } = await db.from("loans").update((undo as Extract<LoanMoveUndo, { created: false }>).before).eq("id", undo.loanId);
+    if (error) throw error;
+  }
+}
+
+/** Undo for useMoveSmsExpenseToLoan: the loan change is reverted, the pending expense comes back. */
+export function useUndoSmsExpenseToLoan() {
+  const invalidate = useInvalidateSms();
+  return useMutation({
+    mutationFn: async ({ expense, undo }: { expense: PendingExpense; undo: LoanMoveUndo }) => {
+      const { sms, ...row } = expense;
+      const { error } = await db.from("expenses").insert(row);
+      if (error) throw error;
+      if (sms) {
+        const { error: smsErr } = await db
+          .from("sms_messages")
+          .update({ status: "expense", expense_id: expense.id, loan_id: null })
+          .eq("id", sms.id);
+        if (smsErr) throw smsErr;
+      }
+      await revertLoan(undo);
     },
     onSuccess: invalidate,
   });

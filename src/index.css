@@ -737,3 +737,229 @@
   .ai-orb, .ai-orb * { animation: none !important; }
 }
 
+
+/* ══ Liquid glass ═══════════════════════════════════════════════════════════
+   Frosted, refractive surfaces over a moving colour backdrop (LiquidBackdrop).
+   Built only from theme tokens, so it reads right in every theme.
+     .lg        panel: blur + saturate, glossy top half, a bright rim, a light
+                that follows the mouse (--lx/--ly, set by usePointerLight)
+     .lg-tile   list rows: same look without backdrop-filter (cheap in lists)
+     .lg-chip   small frosted pills
+   ═══════════════════════════════════════════════════════════════════════════ */
+@property --lo {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+/* Touch glow: 1 while a finger (or click) is on the glass, fading after */
+@property --tg {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
+@layer components {
+  /* ── The material ────────────────────────────────────────────────────────
+     Like Apple's Liquid Glass: nearly clear, a strong blur that keeps the
+     colour behind it vivid, and a slab you can feel the thickness of.
+       rim    a hairline edge, brightest top-left, catching again bottom-right
+       depth  light pools inside the top edge; the bottom edge falls into shade
+       lift   a soft, wide shadow underneath
+     Under a mouse, the edge nearest the pointer lights up as well. */
+  :root {
+    --glass-rim:
+      inset 1px 1px 0.5px -0.5px hsl(0 0% 100% / 0.62),
+      inset -1px -1px 0.5px -0.5px hsl(0 0% 100% / 0.36),
+      inset 0 0 0 0.5px hsl(0 0% 100% / 0.12);
+    --glass-depth:
+      inset 0 12px 20px -16px hsl(0 0% 100% / 0.26),
+      inset 0 -12px 20px -16px rgb(0 0 0 / 0.32),
+      inset 0 0 28px hsl(0 0% 100% / 0.035);
+    --glass-depth-sm:
+      inset 0 6px 10px -8px hsl(0 0% 100% / 0.30),
+      inset 0 -6px 10px -8px rgb(0 0 0 / 0.28);
+    --glass-blur: blur(20px) saturate(210%) brightness(1.04);
+  }
+  .lg,
+  .lg-tile {
+    position: relative;
+    isolation: isolate;
+    border: 1px solid hsl(0 0% 100% / 0.05);
+    background:
+      radial-gradient(240px circle at var(--tx, 50%) var(--ty, 50%), hsl(0 0% 100% / calc(var(--tg) * 0.2)), transparent 70%),
+      radial-gradient(300px circle at var(--lx, 22%) var(--ly, -40%), hsl(0 0% 100% / calc(0.03 + var(--lo) * 0.07)), transparent 62%),
+      linear-gradient(160deg, hsl(var(--card) / 0.34), hsl(var(--card) / 0.12));
+    box-shadow:
+      var(--glass-rim),
+      var(--glass-depth),
+      0 1px 2px rgb(0 0 0 / 0.16),
+      0 22px 44px -26px rgb(0 0 0 / 0.6);
+    transition: --lo 0.35s ease, --tg 0.7s ease, border-color 0.3s ease, box-shadow 0.3s ease, transform 0.3s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .lg[data-touch] {
+    --tg: 1;
+    transition-duration: 0.35s, 0.08s, 0.3s, 0.3s, 0.3s;
+  }
+  .lg {
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+  }
+  /* List rows skip the blur (it's costly a hundred times over), so they keep
+     a little more fill */
+  .lg-tile {
+    background:
+      radial-gradient(240px circle at var(--lx, 18%) var(--ly, -60%), hsl(0 0% 100% / calc(0.03 + var(--lo) * 0.07)), transparent 62%),
+      linear-gradient(160deg, hsl(var(--card) / 0.66), hsl(var(--card) / 0.42));
+    box-shadow:
+      var(--glass-rim),
+      var(--glass-depth-sm),
+      0 12px 26px -20px rgb(0 0 0 / 0.55);
+  }
+  /* A soft sheen across the top, not a hard gloss line */
+  .lg::before,
+  .lg-tile::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(170deg, hsl(0 0% 100% / 0.09), hsl(0 0% 100% / 0.02) 34%, transparent 55%);
+  }
+  /* The edge: a fixed highlight, plus light where the pointer is. Drawn
+     inside the border so cards that clip their overflow keep it. */
+  .lg::after,
+  .lg-tile::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    padding: 1px;
+    pointer-events: none;
+    background:
+      radial-gradient(160px circle at var(--lx, 22%) var(--ly, -40%), hsl(0 0% 100% / calc(var(--lo) * 0.75)), transparent 70%),
+      linear-gradient(135deg, hsl(0 0% 100% / 0.7), hsl(0 0% 100% / 0.14) 22%, transparent 40%, transparent 62%, hsl(0 0% 100% / 0.12) 80%, hsl(0 0% 100% / 0.5));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+  .lg-react:hover { --lo: 1; }
+
+  /* Small fills that sit on a card or on the glass: a thin tinted layer,
+     never glass on glass */
+  .lg-chip {
+    border: 1px solid hsl(var(--foreground) / 0.06);
+    background: hsl(var(--foreground) / 0.06);
+    transition: background-color 0.2s ease;
+  }
+  @media (hover: hover) {
+    button.lg-chip:hover,
+    a.lg-chip:hover {
+      background: hsl(var(--foreground) / 0.11);
+    }
+  }
+  .lg-chip.lg-press:active {
+    background: hsl(var(--foreground) / 0.14);
+  }
+
+  /* The content layer: quiet, solid cards. Glass is kept for what floats
+     above them (toolbar, tab bar, sheets, the add button). */
+  .lg-card {
+    position: relative;
+    isolation: isolate;
+    background: hsl(var(--card));
+    border: 1px solid hsl(var(--border) / 0.6);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 10px 28px -18px rgb(0 0 0 / 0.4);
+  }
+
+  /* Scroll edge: rows dissolve as they slide under a floating bar */
+  .lg-edge {
+    pointer-events: none;
+    position: absolute;
+    inset: -14px 0 -28px;
+    z-index: -1;
+    background: linear-gradient(to bottom, hsl(var(--background) / 0.85), hsl(var(--background) / 0.55) 55%, transparent);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
+    mask-image: linear-gradient(to bottom, #000 55%, transparent);
+    opacity: 0;
+    transition: opacity 0.3s ease;
+  }
+  .lg-edge[data-on] { opacity: 1; }
+
+  /* Accessibility: frostier glass when less transparency is asked for, and
+     a clear edge when more contrast is */
+  @media (prefers-reduced-transparency: reduce) {
+    .lg {
+      background: hsl(var(--card) / 0.94);
+      -webkit-backdrop-filter: blur(30px);
+      backdrop-filter: blur(30px);
+    }
+  }
+  @media (prefers-contrast: more) {
+    .lg,
+    .lg-card,
+    .lg-chip {
+      border: 1.5px solid hsl(var(--foreground) / 0.7);
+    }
+    .lg::after { display: none; }
+  }
+
+  .lg-press { transition: transform 0.2s cubic-bezier(0.32, 0.72, 0, 1); }
+  .lg-press:active { transform: scale(0.96); }
+
+}
+
+@keyframes lgDriftA { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(6vw, 4vh) scale(1.12); } }
+@keyframes lgDriftB { 0%, 100% { transform: translate(0, 0) scale(1.05); } 50% { transform: translate(-5vw, -3vh) scale(0.92); } }
+@keyframes lgDriftC { 0%, 100% { transform: translate(0, 0) scale(0.95); } 50% { transform: translate(3vw, -6vh) scale(1.1); } }
+@keyframes lqWave { to { transform: translateX(-100px); } }
+@keyframes lqBubble {
+  0% { transform: translateY(0); opacity: 0; }
+  15% { opacity: 0.8; }
+  100% { transform: translateY(var(--rise, -120px)); opacity: 0; }
+}
+@keyframes lqBob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+@keyframes lgRise { from { opacity: 0; transform: translateY(14px) scale(0.985); } to { opacity: 1; transform: none; } }
+/* Quote card: liquid ink */
+.ink-word { display: inline-block; animation: inkIn 0.75s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.ink-mark {
+  margin: 0 -0.12em;
+  padding: 0 0.12em;
+  border-radius: 0.35em;
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--mark) 62%, transparent), color-mix(in srgb, var(--mark) 28%, transparent));
+  background-repeat: no-repeat;
+  background-position: 0 88%;
+  background-size: 100% 42%;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  animation: inkMark 0.9s cubic-bezier(0.65, 0, 0.35, 1) both;
+  animation-delay: var(--mark-delay, 0.4s);
+}
+.ink-leave { animation: inkOut 0.22s ease-in forwards; }
+.ink-seal { animation: inkSeal 0.7s cubic-bezier(0.3, 1.5, 0.5, 1) both; }
+.lq-ripple {
+  position: absolute;
+  z-index: 1;
+  width: 260%;
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: radial-gradient(closest-side, transparent 60%, hsl(0 0% 100% / 0.14) 74%, hsl(0 0% 100% / 0.04) 86%, transparent);
+  animation: lqRipple 0.95s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+@keyframes inkIn { from { opacity: 0; filter: blur(7px); transform: translateY(0.3em) scale(1.08); } to { opacity: 1; filter: blur(0); transform: none; } }
+@keyframes inkOut { to { opacity: 0; filter: blur(8px); transform: translateY(-0.25em) scale(0.98); } }
+@keyframes inkMark { from { background-size: 0% 42%; } to { background-size: 100% 42%; } }
+@keyframes inkSeal { from { opacity: 0; transform: scale(0.3) rotate(-35deg); } to { opacity: 1; transform: none; } }
+@keyframes lqRipple { from { transform: translate(-50%, -50%) scale(0.02); opacity: 1; } to { transform: translate(-50%, -50%) scale(1); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .lg-blob, .lq-wave, .lq-bubble, .lq-bob { animation: none !important; }
+  .ink-word, .ink-mark, .ink-leave, .ink-seal { animation: none !important; }
+  .lq-ripple { display: none; }
+  .lg-rise { animation: none !important; }
+}

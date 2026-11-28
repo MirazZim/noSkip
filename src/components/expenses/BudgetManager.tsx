@@ -22,6 +22,10 @@ interface Props {
   month: Date;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** "bars": only the category budget bars. "dialog": only the trigger and its dialog. Default: both. */
+  part?: "all" | "bars" | "dialog";
+  /** Replaces the "Set Budget" button. */
+  trigger?: React.ReactNode;
 }
 
 /* ─── Cycle helpers ──────────────────────────────────────────────────── */
@@ -100,7 +104,7 @@ function formatWithCommas(raw: string): string {
 /* ═══════════════════════════════════════════════════════════════════════
    Component
 ═══════════════════════════════════════════════════════════════════════ */
-export function BudgetManager({ budgets, expenses, month, open: controlledOpen, onOpenChange: controlledOnOpenChange }: Props) {
+export function BudgetManager({ budgets, expenses, month, open: controlledOpen, onOpenChange: controlledOnOpenChange, part = "all", trigger }: Props) {
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
   const setOpen = controlledOnOpenChange || setInternalOpen;
@@ -176,7 +180,7 @@ export function BudgetManager({ budgets, expenses, month, open: controlledOpen, 
   return (
     <>
       {/* ── Inline budget bars ───────────────────────────────────────── */}
-      {categoryBudgets.length > 0 && (
+      {part !== "dialog" && categoryBudgets.length > 0 && (
         <div className="rounded-2xl border border-border/60 bg-card shadow-sm overflow-hidden">
           {/* Header */}
           <div className="px-5 pt-4 pb-3 border-b border-border/40">
@@ -271,12 +275,15 @@ export function BudgetManager({ budgets, expenses, month, open: controlledOpen, 
       )}
 
       {/* ── Dialog ──────────────────────────────────────────────────── */}
+      {part !== "bars" && (
       <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (v) { setDraft(config); setTab("budget"); } }}>
         <DialogTrigger asChild>
-          <button className="flex items-center gap-2 h-9 px-4 rounded-2xl border border-border/60 bg-card text-sm font-semibold text-foreground shadow-sm transition-all duration-150 hover:shadow-md hover:bg-muted/40 active:scale-95">
-            <Settings2 className="h-3.5 w-3.5 text-muted-foreground" />
-            Set Budget
-          </button>
+          {trigger ?? (
+            <button className="flex items-center gap-2 h-9 px-4 rounded-2xl border border-border/60 bg-card text-sm font-semibold text-foreground shadow-sm transition-all duration-150 hover:shadow-md hover:bg-muted/40 active:scale-95">
+              <Settings2 className="h-3.5 w-3.5 text-muted-foreground" />
+              Set Budget
+            </button>
+          )}
         </DialogTrigger>
 
         <DialogContent className="sm:max-w-sm p-0 gap-0 rounded-3xl border-border/60 max-h-[90dvh] overflow-y-auto">
@@ -525,6 +532,7 @@ export function BudgetManager({ budgets, expenses, month, open: controlledOpen, 
           )}
         </DialogContent>
       </Dialog>
+      )}
 
       <style>{`
         @keyframes fadeSlideIn {

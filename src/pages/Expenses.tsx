@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import {
   format, startOfMonth, endOfMonth, addMonths, subMonths,
   setDate, isBefore, isAfter, parseISO,
@@ -7,7 +7,6 @@ import { AppLayout } from "@/components/AppLayout";
 import { MonthPicker } from "@/components/expenses/MonthPicker";
 import { AddExpenseDialog } from "@/components/expenses/AddExpenseDialog";
 import { AddIncomeDialog } from "@/components/expenses/AddIncomeDialog";
-import { AddLoanDialog } from "@/components/expenses/AddLoanDialog";
 import { EditExpenseDialog } from "@/components/expenses/EditExpenseDialog";
 import { EditIncomeDialog } from "@/components/expenses/EditIncomeDialog";
 import { EditLoanDialog } from "@/components/expenses/EditLoanDialog";
@@ -30,8 +29,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { LoanOverviewWidget } from "@/components/expenses/LoanOverviewWidget";
 import {
   List, CalendarDays, LayoutGrid, ChevronLeft, ChevronRight,
-  HandCoins, X, TrendingUp, AlertTriangle, Sparkles,
+  HandCoins, X, Plus, SlidersHorizontal,
 } from "lucide-react";
+import { LiquidBackdrop } from "@/components/glass/LiquidBackdrop";
+import { LiquidTabs } from "@/components/glass/LiquidTabs";
+import { usePointerLight } from "@/components/glass/usePointerLight";
+import { CycleHero } from "@/components/expenses/CycleHero";
 import { SmsInboxButton } from "@/components/expenses/SmsInboxButton";
 import { cn } from "@/lib/utils";
 import { loadCycleConfig, CYCLE_CHANGE_EVENT } from "@/components/expenses/BudgetManager";
@@ -77,11 +80,6 @@ function getCycleRangeForOffset(config: CycleConfig, offset: number): CycleRange
   const targetStart = addMonths(currentStart, offset);
   const targetEnd = new Date(addMonths(targetStart, 1).getTime() - 86_400_000);
   return { start: targetStart, end: targetEnd };
-}
-
-// ── Days remaining in cycle ───────────────────────────────────────────────────
-function daysRemaining(end: Date) {
-  return Math.max(0, Math.ceil((end.getTime() - Date.now()) / 86_400_000));
 }
 
 export default function Expenses() {
@@ -185,12 +183,31 @@ export default function Expenses() {
       ? `${format(cycleRange.start, "MMM d")} – ${format(cycleRange.end, "MMM d, yyyy")}`
       : format(cycleRange.start, "MMMM yyyy");
 
-  // Dark psych: days-left urgency
-  const daysLeft = daysRemaining(cycleRange.end);
-  const daysUrgent = daysLeft <= 5 && isCurrentCycle;
-
   // Total spend this cycle for header context
   const cycleTotal = cycleExpenses.reduce((s, e) => s + e.amount, 0);
+  const cycleIncomeTotal = cycleIncomes.reduce((s, i) => s + i.amount, 0);
+  const todayTotal = txExpenses.reduce((s, e) => s + e.amount, 0);
+  const todayIncomeTotal = txIncomes.reduce((s, i) => s + i.amount, 0);
+
+  // The overall budget for the cycle's month fills the hero's tank
+  const { data: cycleBudgets = [] } = useBudgets(cycleMonth1);
+  const overallBudget = cycleBudgets.find((b) => b.category === "Overall")?.amount ?? null;
+
+  const pageRef = useRef<HTMLDivElement>(null);
+  usePointerLight(pageRef);
+
+  // Scroll edge: once the tab bar is pinned, rows dissolve as they pass under it
+  const tabsSentinel = useRef<HTMLDivElement>(null);
+  const [tabsStuck, setTabsStuck] = useState(false);
+  useEffect(() => {
+    const el = tabsSentinel.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([e]) => setTabsStuck(!e.isIntersecting && e.boundingClientRect.top < 100), {
+      rootMargin: "-76px 0px 0px 0px",
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [isLoading]);
 
   const handleDayClick = (date: string) => setSelectedDay(date);
   const handleAddFromDay = (date: string) => setAddDialogDate(date);
@@ -224,15 +241,11 @@ export default function Expenses() {
   );
 
   return (
-    <AppLayout>
+    <AppLayout backdrop={<LiquidBackdrop mood="#38bdf8" />}>
       <style>{`
         @keyframes expIn {
           from { opacity: 0; transform: translateY(12px); }
           to   { opacity: 1; transform: translateY(0); }
-        }
-        @keyframes pillIn {
-          from { transform: translateX(-50%) scaleX(0); opacity: 0; }
-          to   { transform: translateX(-50%) scaleX(1); opacity: 1; }
         }
         @keyframes fabIn {
           from { opacity: 0; transform: scale(0.75) translateY(10px); }
@@ -252,309 +265,125 @@ export default function Expenses() {
         }
         @keyframes fabPulse {
           0%,100% { box-shadow: 0 0 0 0 hsl(var(--primary) / 0.4); }
-          60%     { box-shadow: 0 0 0 10px hsl(var(--primary) / 0); }
+          60%     { box-shadow: 0 0 0 12px hsl(var(--primary) / 0); }
         }
         html, body { overflow-x: hidden; max-width: 100vw; }
-        @media (max-width: 639px) {
-          .exp-header-actions button,
-          .exp-header-actions [role="button"] {
-            height: 32px !important;
-            padding-left: 10px !important;
-            padding-right: 10px !important;
-            font-size: 11px !important;
-            border-radius: 12px !important;
-          }
-          .exp-header-actions svg { width: 13px !important; height: 13px !important; }
-        }
       `}</style>
 
       <div
-        className="space-y-4 pb-32 sm:pb-24 w-full overflow-x-hidden"
+        ref={pageRef}
+        className="lg-page w-full space-y-4 overflow-x-clip pb-32 sm:space-y-5 sm:pb-24"
         style={{ animation: "expIn 0.3s ease both" }}
       >
 
         {/* ══ HEADER ════════════════════════════════════════════════════════ */}
-        {/* Dark psych: "Finance Command" framing + days-left urgency strip   */}
-        <div
-          className="flex flex-col gap-3"
-          style={{ animation: "expIn 0.32s ease both" }}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p
-                className="text-[10px] font-black uppercase tracking-[0.18em] mb-0.5"
-                style={{ color: "hsl(var(--muted-foreground))" }}
-              >
-                Finance
-              </p>
-              <h1
-                className="text-[clamp(22px,4vw,30px)] font-black tracking-tight leading-none"
-                style={{
-                  color: "hsl(var(--foreground))",
-                  letterSpacing: "-0.03em",
-                  fontFamily: "'DM Sans', sans-serif",
-                }}
-              >
-                Expenses
-              </h1>
-            </div>
-
-            {/* Right actions */}
-            <div className="exp-header-actions flex items-center gap-1.5 flex-nowrap shrink-0 pt-1.5">
-              <BudgetManager
-                budgets={allBudgets}
-                expenses={cycleExpenses}
-                month={month}
-                open={budgetDialogOpen}
-                onOpenChange={setBudgetDialogOpen}
-              />
-              <SmsInboxButton />
-              <div className="hidden sm:block h-5 w-px" style={{ background: "hsl(var(--border) / 0.6)" }} />
-              <AddIncomeDialog
-                defaultDate={activeTab === "transactions" ? addIncomeDialogDate : undefined}
-                onDateUsed={() => setAddIncomeDialogDate(undefined)}
-              />
-            </div>
+        <header className="flex items-end justify-between gap-3 pt-1">
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-muted-foreground sm:text-[12px]">
+              {format(new Date(), "EEEE, d MMMM")}
+            </p>
+            <h1 className="mt-1 bg-gradient-to-br from-foreground via-foreground to-foreground/45 bg-clip-text pb-1 text-[clamp(32px,8vw,48px)] font-semibold leading-none tracking-[-0.045em] text-transparent">
+              Expenses
+            </h1>
           </div>
 
-          {/* ── Urgency context strip (dark psych: countdown + cycle total) */}
-          {isCurrentCycle && (
-            <div
-              className="flex items-center gap-3 rounded-2xl px-4 py-2.5 overflow-hidden"
-              style={{
-                background: "hsl(var(--card) / 0.7)",
-                border: `1px solid ${daysUrgent ? `${S.rose}35` : "hsl(var(--border) / 0.5)"}`,
-                backdropFilter: "blur(12px)",
-                WebkitBackdropFilter: "blur(12px)",
-                boxShadow: daysUrgent
-                  ? `0 0 0 1px ${S.rose}15, inset 0 1px 0 hsl(var(--background)/0.4)`
-                  : "inset 0 1px 0 hsl(var(--background)/0.4)",
-              }}
-            >
-              {/* Days left pill */}
-              <div
-                className="flex items-center gap-1.5 shrink-0"
-                style={{
-                  padding: "3px 10px",
-                  borderRadius: 999,
-                  background: daysUrgent ? `${S.rose}18` : "hsl(var(--muted) / 0.6)",
-                  border: `1px solid ${daysUrgent ? `${S.rose}40` : "hsl(var(--border)/0.4)"}`,
-                  animation: daysUrgent ? "urgentPulse 2s ease-in-out infinite" : "none",
-                }}
-              >
-                {daysUrgent
-                  ? <AlertTriangle size={10} color={S.rose} />
-                  : <Sparkles size={10} style={{ color: "hsl(var(--primary))" }} />
-                }
-                <span
-                  style={{
-                    fontSize: 10,
-                    fontWeight: 800,
-                    letterSpacing: "0.06em",
-                    color: daysUrgent ? S.rose : "hsl(var(--primary))",
-                    fontFamily: "'DM Mono', monospace",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {daysLeft === 0 ? "Last day" : `${daysLeft}d left`}
-                </span>
-              </div>
+          {/* One glass toolbar: budget, SMS inbox, income */}
+          <div className="lg flex h-12 shrink-0 items-center gap-0.5 rounded-full p-1">
+            <BudgetManager
+              part="dialog"
+              budgets={allBudgets}
+              expenses={cycleExpenses}
+              month={month}
+              open={budgetDialogOpen}
+              onOpenChange={setBudgetDialogOpen}
+              trigger={<ToolbarButton icon={SlidersHorizontal} label="Budget" />}
+            />
+            <span aria-hidden className="h-5 w-px bg-foreground/10" />
+            <SmsInboxButton bare />
+            <span aria-hidden className="h-5 w-px bg-foreground/10" />
+            <AddIncomeDialog
+              defaultDate={activeTab === "transactions" ? addIncomeDialogDate : undefined}
+              onDateUsed={() => setAddIncomeDialogDate(undefined)}
+              trigger={<ToolbarButton icon={Plus} label="Income" tone={S.emerald} />}
+            />
+          </div>
+        </header>
 
-              {/* Cycle label */}
-              <span
-                className="text-xs font-semibold truncate flex-1"
-                style={{ color: "hsl(var(--muted-foreground))" }}
-              >
-                {cycleLabel}
-              </span>
-
-              {/* Dark psych: daily burn rate displayed prominently */}
-              {cycleTotal > 0 && (
-                <div className="flex flex-col items-end shrink-0">
-                  <span
-                    className="text-[11px] font-black leading-none"
-                    style={{ color: "hsl(var(--foreground))", fontFamily: "'DM Mono', monospace" }}
-                  >
-                    {formatAmount(cycleTotal)}
-                  </span>
-                  <span style={{ fontSize: 8, color: "hsl(var(--muted-foreground))", fontWeight: 600, letterSpacing: "0.05em" }}>
-                    CYCLE SPEND
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
+        {/* ══ CYCLE HERO, with the day's quote to its left on wide screens ══ */}
+        <div className="grid gap-4 sm:gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <div className="order-2 lg:order-1" style={{ animation: "expIn 0.36s ease both", animationDelay: "60ms" }}>
+            <MedievalQuote className="h-full" />
+          </div>
+          <div className="order-1 min-w-0 lg:order-2">
+            <CycleHero
+              spent={cycleTotal}
+              budget={overallBudget}
+              start={cycleRange.start}
+              end={cycleRange.end}
+              isCurrent={isCurrentCycle}
+              todaySpent={todayTotal}
+              cycleIncome={cycleIncomeTotal}
+              onSetBudget={() => setBudgetDialogOpen(true)}
+            />
+          </div>
         </div>
 
-        {/* ── Quote ── */}
-        <div style={{ animation: "expIn 0.36s ease both", animationDelay: "40ms" }}>
-          <MedievalQuote />
-        </div>
-
-        {/* ══ DESKTOP TAB BAR ═══════════════════════════════════════════════ */}
-        {/* Premium pill tabs — active tab is an elevated glass card          */}
-        <div
-          className="flex gap-1 p-1 rounded-2xl"
-          style={{
-            background: "hsl(var(--muted) / 0.5)",
-            border: "1px solid hsl(var(--border) / 0.4)",
-            backdropFilter: "blur(8px)",
-            animation: "expIn 0.36s ease both",
-            animationDelay: "55ms",
-          }}
-        >
-          {TABS.map(({ id, label, icon: Icon }) => {
-            const active = activeTab === id;
-            return (
-              <button
-                key={id}
-                onClick={() => switchTab(id)}
-                className="flex-1 relative flex items-center justify-center gap-1.5 px-2 sm:px-3 py-2 rounded-xl transition-all duration-200 active:scale-95"
-                style={{
-                  background: active ? "hsl(var(--card))" : "transparent",
-                  boxShadow: active
-                    ? "0 1px 3px hsl(var(--background)/0.4), inset 0 1px 0 hsl(var(--background)/0.5)"
-                    : "none",
-                  border: active ? "1px solid hsl(var(--border)/0.5)" : "1px solid transparent",
-                  color: active ? "hsl(var(--foreground))" : "hsl(var(--muted-foreground))",
-                }}
-              >
-                <div className="relative shrink-0">
-                  <Icon
-                    size={16}
-                    strokeWidth={active ? 2.5 : 1.75}
-                  />
-                  {/* Loan badge — mobile only (icon-only mode) */}
-                  {id === "loans" && activeLoans > 0 && (
-                    <span
-                      className="sm:hidden absolute -top-1 -right-1.5 flex items-center justify-center rounded-full font-black text-white"
-                      style={{
-                        width: 14, height: 14, fontSize: 8,
-                        background: active ? "hsl(var(--muted-foreground))" : S.rose,
-                      }}
-                    >
-                      {activeLoans > 9 ? "9+" : activeLoans}
-                    </span>
-                  )}
-                </div>
-
+        {/* ══ TABS: liquid glass, pinned under the navbar while scrolling ════ */}
+        <div ref={tabsSentinel} aria-hidden className="h-0" />
+        <div className="sticky top-[76px] z-30" style={{ animation: "expIn 0.36s ease both", animationDelay: "90ms" }}>
+          <div className="lg-edge" data-on={tabsStuck ? "" : undefined} />
+          <LiquidTabs
+            ariaLabel="Expenses sections"
+            size="lg"
+            iconOnlyOnMobile
+            value={activeTab}
+            onChange={switchTab}
+            options={TABS.map(({ id, label, icon }) => ({
+              value: id,
+              label,
+              icon,
+              extra: id === "loans" && activeLoans > 0 ? (
                 <span
-                  className="hidden sm:inline"
-                  style={{
-                    fontSize: 11,
-                    fontWeight: active ? 800 : 600,
-                    letterSpacing: "0.07em",
-                    textTransform: "uppercase",
-                  }}
+                  className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-bold tabular-nums text-white"
+                  style={{ background: S.rose, boxShadow: `0 2px 8px ${S.rose}66` }}
                 >
-                  {label}
+                  {activeLoans > 9 ? "9+" : activeLoans}
                 </span>
-
-                {/* Loan alert badge — desktop only */}
-                {id === "loans" && activeLoans > 0 && (
-                  <span
-                    className="hidden sm:flex items-center justify-center rounded-full tabular-nums"
-                    style={{
-                      width: 18, height: 18,
-                      fontSize: 9, fontWeight: 900,
-                      background: active ? "hsl(var(--muted))" : S.rose,
-                      color: active ? "hsl(var(--foreground))" : "#fff",
-                    }}
-                  >
-                    {activeLoans}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+              ) : undefined,
+            }))}
+          />
         </div>
 
         {/* ══ TAB: TRANSACTIONS ═════════════════════════════════════════════ */}
         {activeTab === "transactions" && (
-          <div className="space-y-4" style={{ animation: "expIn 0.28s ease both" }}>
-
-            {/* Expense / Income toggle — premium segmented control */}
-            <div
-              className="flex gap-1 p-1 rounded-2xl"
-              style={{
-                background: "hsl(var(--muted) / 0.5)",
-                border: "1px solid hsl(var(--border) / 0.4)",
-              }}
-            >
-              {/* Expenses */}
-              <button
-                onClick={() => setTxType("expenses")}
-                className="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl transition-all duration-200 active:scale-95"
-                style={{
-                  background: txType === "expenses" ? "hsl(var(--card))" : "transparent",
-                  boxShadow: txType === "expenses"
-                    ? "0 1px 3px hsl(var(--background)/0.4), inset 0 1px 0 hsl(var(--background)/0.5)"
-                    : "none",
-                  border: txType === "expenses"
-                    ? "1px solid hsl(var(--border)/0.5)"
-                    : "1px solid transparent",
-                  color: txType === "expenses"
-                    ? "hsl(var(--foreground))"
-                    : "hsl(var(--muted-foreground))",
-                }}
-              >
-                <span style={{ fontSize: 13 }}>💸</span>
-                <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase" }}>
-                  Expenses
-                </span>
-                {txExpenses.length > 0 && (
-                  <span
-                    className="rounded-full tabular-nums px-1.5 py-0.5"
-                    style={{
-                      fontSize: 9, fontWeight: 800,
-                      background: txType === "expenses" ? "hsl(var(--muted))" : "hsl(var(--muted)/0.6)",
-                      color: txType === "expenses" ? "hsl(var(--foreground))" : "hsl(var(--muted-foreground))",
-                    }}
-                  >
-                    {txExpenses.length}
-                  </span>
-                )}
-              </button>
-
-              {/* Income */}
-              <button
-                onClick={() => setTxType("income")}
-                className="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl transition-all duration-200 active:scale-95"
-                style={{
-                  background: txType === "income"
-                    ? S.emerald
-                    : "transparent",
-                  boxShadow: txType === "income"
-                    ? `0 2px 8px ${S.emerald}40, inset 0 1px 0 ${S.emerald}60`
-                    : "none",
-                  border: txType === "income"
-                    ? `1px solid ${S.emerald}50`
-                    : "1px solid transparent",
-                  color: txType === "income"
-                    ? "#fff"
-                    : "hsl(var(--muted-foreground))",
-                }}
-              >
-                <span style={{ fontSize: 13 }}>💰</span>
-                <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase" }}>
-                  Income
-                </span>
-                {txIncomes.length > 0 && (
-                  <span
-                    className="rounded-full tabular-nums px-1.5 py-0.5"
-                    style={{
-                      fontSize: 9, fontWeight: 800,
-                      background: txType === "income" ? "rgba(255,255,255,0.25)" : "hsl(var(--muted)/0.6)",
-                      color: txType === "income" ? "#fff" : "hsl(var(--muted-foreground))",
-                    }}
-                  >
-                    {txIncomes.length}
-                  </span>
-                )}
-              </button>
+          <div className="space-y-3" style={{ animation: "expIn 0.28s ease both" }}>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <div className="min-w-0 px-1">
+                <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-muted-foreground">Today</p>
+                <p className="text-[20px] font-semibold tracking-[-0.02em]">
+                  {format(new Date(txDate + "T12:00:00"), "EEEE d MMM")}
+                </p>
+              </div>
+              <LiquidTabs<"expenses" | "income">
+                ariaLabel="Spent or earned"
+                className="w-full sm:w-[340px]"
+                value={txType}
+                onChange={setTxType}
+                options={[
+                  {
+                    value: "expenses",
+                    label: "Spent",
+                    extra: <span className="tabular-nums text-[12px] opacity-70">{formatAmount(todayTotal)}</span>,
+                  },
+                  {
+                    value: "income",
+                    label: "Earned",
+                    extra: <span className="tabular-nums text-[12px] opacity-70">{formatAmount(todayIncomeTotal)}</span>,
+                  },
+                ]}
+              />
             </div>
 
-            {/* Content */}
             {txType === "expenses" && (
               txExpenses.length > 0 ? (
                 <ExpenseList expenses={txExpenses} />
@@ -603,13 +432,7 @@ export default function Expenses() {
             <div className="flex items-center gap-3 mb-4">
               <button
                 onClick={() => setSelectedDay(null)}
-                className="flex items-center gap-1.5 rounded-xl px-3 py-1.5 transition-all active:scale-95"
-                style={{
-                  fontSize: 12, fontWeight: 700,
-                  color: "hsl(var(--muted-foreground))",
-                  background: "hsl(var(--muted))",
-                  border: "1px solid hsl(var(--border)/0.5)",
-                }}
+                className="lg-chip lg-press flex h-9 items-center gap-1 rounded-full pl-2 pr-3.5 text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground"
               >
                 <ChevronLeft size={14} />
                 Calendar
@@ -641,76 +464,33 @@ export default function Expenses() {
         {activeTab === "overview" && (
           <div className="space-y-4" style={{ animation: "expIn 0.28s ease both" }}>
 
-            {/* ── Cycle Navigator — premium glass strip ───────────────────── */}
-            <div
-              className="flex items-center gap-2 rounded-2xl px-2 py-2"
-              style={{
-                background: "hsl(var(--card) / 0.8)",
-                border: "1px solid hsl(var(--border) / 0.5)",
-                backdropFilter: "blur(16px)",
-                WebkitBackdropFilter: "blur(16px)",
-                boxShadow: "inset 0 1px 0 hsl(var(--background)/0.5)",
-              }}
-            >
+            {/* ── Cycle navigator: a glass capsule ─────────────────────────── */}
+            <div className="lg-card flex items-center gap-2 rounded-full p-1.5">
               <button
                 onClick={() => setCycleOffset(o => o - 1)}
-                className="flex items-center justify-center rounded-xl transition-all active:scale-90"
-                style={{
-                  width: 34, height: 34, flexShrink: 0,
-                  background: "hsl(var(--muted)/0.6)",
-                  border: "1px solid hsl(var(--border)/0.4)",
-                  color: "hsl(var(--muted-foreground))",
-                }}
+                className="lg-chip lg-press flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
                 aria-label="Previous cycle"
               >
-                <ChevronLeft size={15} />
+                <ChevronLeft size={17} />
               </button>
 
-              <div className="flex-1 flex flex-col items-center gap-1 min-w-0">
-                <div className="flex items-center gap-1.5 flex-wrap justify-center">
+              <div className="flex min-w-0 flex-1 flex-col items-center gap-0.5">
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
                   {cycleConfig.type === "payday" && (
-                    <span
-                      className="shrink-0 rounded-full px-2 py-0.5"
-                      style={{
-                        fontSize: 9, fontWeight: 900,
-                        letterSpacing: "0.07em", textTransform: "uppercase",
-                        color: S.violet,
-                        background: `${S.violet}18`,
-                        border: `1px solid ${S.violet}30`,
-                      }}
-                    >
-                      💰 Payday
+                    <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold" style={{ color: S.violet, background: `${S.violet}1f` }}>
+                      Payday
                     </span>
                   )}
-                  <span
-                    className="font-bold truncate"
-                    style={{ fontSize: 13, color: "hsl(var(--foreground))", letterSpacing: "-0.01em" }}
-                  >
-                    {cycleLabel}
-                  </span>
-                  {/* Dark psych: "History" badge implies you're looking at the past */}
+                  <span className="truncate text-[14px] font-semibold tracking-[-0.01em]">{cycleLabel}</span>
                   {!isCurrentCycle && (
-                    <span
-                      className="shrink-0 rounded-full px-2 py-0.5"
-                      style={{
-                        fontSize: 9, fontWeight: 900,
-                        letterSpacing: "0.07em", textTransform: "uppercase",
-                        color: S.amber,
-                        background: `${S.amber}18`,
-                        border: `1px solid ${S.amber}30`,
-                      }}
-                    >
+                    <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold" style={{ color: S.amber, background: `${S.amber}1f` }}>
                       History
                     </span>
                   )}
                 </div>
                 {!isCurrentCycle && (
-                  <button
-                    onClick={() => setCycleOffset(0)}
-                    className="transition-all hover:underline leading-none"
-                    style={{ fontSize: 10, fontWeight: 700, color: "hsl(var(--primary))" }}
-                  >
-                    ↩ Back to current cycle
+                  <button onClick={() => setCycleOffset(0)} className="text-[11px] font-medium leading-none text-primary hover:underline">
+                    Back to this cycle
                   </button>
                 )}
               </div>
@@ -718,16 +498,10 @@ export default function Expenses() {
               <button
                 onClick={() => setCycleOffset(o => o + 1)}
                 disabled={isCurrentCycle}
-                className="flex items-center justify-center rounded-xl transition-all active:scale-90 disabled:opacity-25 disabled:pointer-events-none"
-                style={{
-                  width: 34, height: 34, flexShrink: 0,
-                  background: "hsl(var(--muted)/0.6)",
-                  border: "1px solid hsl(var(--border)/0.4)",
-                  color: "hsl(var(--muted-foreground))",
-                }}
+                className="lg-chip lg-press flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-25"
                 aria-label="Next cycle"
               >
-                <ChevronRight size={15} />
+                <ChevronRight size={17} />
               </button>
             </div>
 
@@ -747,13 +521,7 @@ export default function Expenses() {
             )}
 
             {allBudgets.filter(b => b.category !== "Overall").length > 0 && (
-              <BudgetManager
-                budgets={allBudgets}
-                expenses={cycleExpenses}
-                month={month}
-                open={budgetDialogOpen}
-                onOpenChange={setBudgetDialogOpen}
-              />
+              <BudgetManager part="bars" budgets={allBudgets} expenses={cycleExpenses} month={month} />
             )}
 
             <ExpenseCharts expenses={cycleExpenses} month={cycleMonth1} />
@@ -762,22 +530,8 @@ export default function Expenses() {
 
         {/* ══ TAB: LOANS ═══════════════════════════════════════════════════ */}
         {activeTab === "loans" && (
-          <div className="space-y-4" style={{ animation: "expIn 0.28s ease both" }}>
-            <div className="flex items-center justify-between">
-              {/* Dark psych: "active" vs "all settled" framing */}
-              <p
-                className="text-xs font-bold"
-                style={{
-                  color: activeLoans > 0 ? S.rose : S.emerald,
-                  letterSpacing: "0.05em",
-                }}
-              >
-                {activeLoans > 0
-                  ? `${activeLoans} active loan${activeLoans > 1 ? "s" : ""} outstanding`
-                  : "✓ All loans settled"}
-              </p>
-              <AddLoanDialog />
-            </div>
+          <div style={{ animation: "expIn 0.28s ease both" }}>
+            {/* The balance hero inside LoanList carries the totals and the New button */}
             <LoanList loans={allLoans} onEdit={handleEditLoan} />
           </div>
         )}
@@ -798,17 +552,8 @@ export default function Expenses() {
 
           {/* Sheet */}
           <div
-            className="relative z-10 w-full sm:max-w-lg max-h-[92dvh] overflow-y-auto"
-            style={{
-              borderRadius: "24px 24px 0 0",
-              background: "hsl(var(--card) / 0.95)",
-              backdropFilter: "blur(20px) saturate(160%)",
-              WebkitBackdropFilter: "blur(20px) saturate(160%)",
-              border: "1px solid hsl(var(--border) / 0.5)",
-              borderBottom: "none",
-              boxShadow: "0 -8px 40px hsl(var(--background) / 0.5), inset 0 1px 0 hsl(var(--background)/0.4)",
-              animation: "sheetUp 0.22s cubic-bezier(0.34,1.56,0.64,1) both",
-            }}
+            className="lg relative z-10 max-h-[92dvh] w-full overflow-y-auto rounded-t-[28px] sm:max-w-lg sm:rounded-[28px]"
+            style={{ animation: "sheetUp 0.22s cubic-bezier(0.34,1.56,0.64,1) both" }}
           >
             {/* Drag handle */}
             <div className="flex justify-center pt-3 pb-1">
@@ -822,9 +567,10 @@ export default function Expenses() {
             <div
               className="sticky top-0 z-10 flex items-center justify-between px-5 pt-3 pb-3"
               style={{
-                background: "hsl(var(--card) / 0.9)",
-                backdropFilter: "blur(12px)",
-                borderBottom: "1px solid hsl(var(--border) / 0.4)",
+                background: "hsl(var(--card) / 0.6)",
+                backdropFilter: "blur(16px)",
+                WebkitBackdropFilter: "blur(16px)",
+                borderBottom: "1px solid hsl(var(--foreground) / 0.06)",
               }}
             >
               <div className="flex items-center gap-2">
@@ -872,7 +618,7 @@ export default function Expenses() {
           style={{ animation: "fabIn 0.4s cubic-bezier(0.34,1.56,0.64,1) both", animationDelay: "200ms" }}
         >
           {/* Dark psych: pulse if nothing logged yet today */}
-          <div style={{ animation: txExpenses.length === 0 ? "fabPulse 2.4s ease-in-out infinite" : "none" }}>
+          <div className="rounded-full" style={{ animation: txExpenses.length === 0 ? "fabPulse 2.4s ease-in-out infinite" : "none" }}>
             <AddExpenseDialog />
           </div>
         </div>
@@ -924,7 +670,7 @@ export default function Expenses() {
             animationDelay: "200ms",
           }}
         >
-          <div style={{ animation: txExpenses.length === 0 ? "fabPulse 2.4s ease-in-out infinite" : "none" }}>
+          <div className="rounded-full" style={{ animation: txExpenses.length === 0 ? "fabPulse 2.4s ease-in-out infinite" : "none" }}>
             <AddExpenseDialog />
           </div>
         </div>
@@ -938,44 +684,51 @@ function EmptyState({
   icon, title, sub, accent,
 }: { icon: string; title: string; sub: string; accent: string }) {
   return (
-    <div
-      className="flex flex-col items-center justify-center gap-3 py-14 px-6 text-center rounded-3xl"
-      style={{
-        background: "hsl(var(--card) / 0.5)",
-        border: `1px dashed ${accent}30`,
-        backdropFilter: "blur(8px)",
-      }}
-    >
+    <div className="lg-card relative flex flex-col items-center justify-center gap-3 overflow-hidden rounded-[28px] px-6 py-12 text-center">
+      <div aria-hidden className="pointer-events-none absolute left-1/2 top-6 -z-10 h-40 w-40 -translate-x-1/2 rounded-full blur-3xl" style={{ background: `${accent}2e` }} />
+      {/* A glass bubble with the icon floating in it */}
       <div
-        className="flex items-center justify-center rounded-2xl"
+        className="relative flex h-16 w-16 items-center justify-center rounded-full text-[30px]"
         style={{
-          width: 52, height: 52, fontSize: 26,
-          background: `${accent}12`,
-          border: `1px solid ${accent}25`,
+          background: `radial-gradient(circle at 35% 30%, hsl(0 0% 100% / 0.35), ${accent}26 45%, ${accent}12 70%)`,
+          boxShadow: `inset 0 1px 1px hsl(0 0% 100% / 0.45), inset 0 -6px 14px ${accent}33, 0 12px 28px -14px ${accent}`,
+          animation: "emptyFloat 4s ease-in-out infinite",
         }}
       >
         {icon}
       </div>
-      <div className="space-y-1 max-w-xs">
-        <p
-          style={{
-            fontSize: 14, fontWeight: 800,
-            letterSpacing: "-0.02em",
-            color: "hsl(var(--foreground))",
-          }}
-        >
-          {title}
-        </p>
-        <p
-          style={{
-            fontSize: 12, lineHeight: 1.5,
-            color: "hsl(var(--muted-foreground))",
-            fontWeight: 500,
-          }}
-        >
-          {sub}
-        </p>
+      <div className="max-w-xs space-y-1">
+        <p className="text-[17px] font-semibold tracking-[-0.02em]">{title}</p>
+        <p className="text-[13px] leading-relaxed text-muted-foreground">{sub}</p>
       </div>
+      <style>{`
+        @keyframes emptyFloat { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+        @media (prefers-reduced-motion: reduce) { @keyframes emptyFloat { from, to { transform: none; } } }
+      `}</style>
     </div>
   );
 }
+
+// ── Toolbar button (header glass toolbar) ────────────────────────────────────
+// forwardRef: it's used as a Radix DialogTrigger child
+const ToolbarButton = forwardRef<
+  HTMLButtonElement,
+  React.ButtonHTMLAttributes<HTMLButtonElement> & { icon: React.ElementType; label: string; tone?: string }
+>(function ToolbarButton({ icon: Icon, label, tone, className, ...props }, ref) {
+  return (
+    <button
+      ref={ref}
+      type="button"
+      aria-label={label}
+      {...props}
+      className={cn(
+        "lg-press flex h-10 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold transition-colors hover:bg-foreground/[0.07]",
+        className,
+      )}
+      style={tone ? { color: tone } : undefined}
+    >
+      <Icon className="h-4 w-4 shrink-0" strokeWidth={2.25} />
+      <span className="hidden sm:inline">{label}</span>
+    </button>
+  );
+});

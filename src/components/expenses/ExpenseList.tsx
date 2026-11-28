@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import { format, parseISO } from "date-fns";
 import {
   Trash2, Pencil, Receipt, ShoppingCart, Utensils, Car, Home,
   Zap, Heart, Plane, Monitor, Music, BookOpen, Coffee, Gift, MoreHorizontal,
@@ -46,11 +47,14 @@ function CategoryIcon({ category, color }: { category: string; color: string }) 
   const Icon = CATEGORY_ICONS[category] ?? MoreHorizontal;
   return (
     <div
-      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl"
-      style={{ backgroundColor: hslAlpha(color, 0.13) }}
+      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
+      style={{
+        background: `radial-gradient(circle at 34% 28%, hsl(0 0% 100% / 0.32), ${hslAlpha(color, 0.3)} 46%, ${hslAlpha(color, 0.12)} 72%)`,
+        boxShadow: `inset 0 1px 1px hsl(0 0% 100% / 0.4), inset 0 -5px 10px ${hslAlpha(color, 0.28)}, 0 8px 18px -10px ${color}`,
+      }}
     >
       {emoji
-        ? <span className="text-lg leading-none">{emoji}</span>
+        ? <span className="text-[20px] leading-none" style={{ filter: "drop-shadow(0 2px 2px hsl(0 0% 0% / 0.25))" }}>{emoji}</span>
         : <Icon className="h-4 w-4" style={{ color }} strokeWidth={2} />
       }
     </div>
@@ -69,6 +73,9 @@ interface SwipeRowProps {
 
 function SwipeRow({ exp, color, formatAmount, onEdit, onDelete, openId, setOpenId }: SwipeRowProps) {
   const isOpen = openId === exp.id;
+  const time = (() => {
+    try { return exp.created_at ? format(parseISO(exp.created_at), "h:mm a") : ""; } catch { return ""; }
+  })();
   const startX = useRef(0);
   const startY = useRef(0);
   const baseX = useRef(0);
@@ -77,6 +84,7 @@ function SwipeRow({ exp, color, formatAmount, onEdit, onDelete, openId, setOpenI
   const axisLocked = useRef<"h" | "v" | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const trayRef = useRef<HTMLDivElement>(null);
 
   function commit(x: number, animated: boolean) {
     const row = rowRef.current;
@@ -85,6 +93,11 @@ function SwipeRow({ exp, color, formatAmount, onEdit, onDelete, openId, setOpenI
     const t = animated ? `${DURATION} ${EASE}` : "none";
     row.style.transition = t;
     row.style.transform = `translateX(${x}px)`;
+    // The row is glass, so the Edit/Delete tray behind it only shows while it's pulled aside
+    if (trayRef.current) {
+      trayRef.current.style.transition = animated ? `opacity ${DURATION} ${EASE}` : "none";
+      trayRef.current.style.opacity = x < 0 ? "1" : "0";
+    }
     const pct = Math.abs(x) / ACTION_WIDTH;
     const opacity = 1 - pct * 0.78;
     content.style.transition = t;
@@ -128,9 +141,9 @@ function SwipeRow({ exp, color, formatAmount, onEdit, onDelete, openId, setOpenI
   }
 
   return (
-    <div className="relative overflow-hidden">
+    <div className="relative overflow-hidden rounded-[22px]">
       {/* Action tray */}
-      <div className="absolute inset-y-0 right-0 flex" style={{ width: ACTION_WIDTH }}>
+      <div ref={trayRef} className="absolute inset-y-0 right-0 flex overflow-hidden rounded-r-[22px]" style={{ width: ACTION_WIDTH, opacity: 0 }}>
         <button
           onPointerDown={(e) => { e.stopPropagation(); snapTo(false); onEdit(); }}
           className="flex flex-1 flex-col items-center justify-center gap-1.5 bg-violet-500 text-white select-none active:brightness-90 transition-[filter]"
@@ -150,24 +163,18 @@ function SwipeRow({ exp, color, formatAmount, onEdit, onDelete, openId, setOpenI
       {/* Sliding row */}
       <div
         ref={rowRef}
-        className="group relative bg-card will-change-transform"
+        className="lg-card group relative rounded-[22px] will-change-transform sm:hover:-translate-y-0.5"
         style={{ touchAction: "pan-y" }}
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
         onClick={() => { if (isOpen) snapTo(false); }}
       >
-        {/* Accent bar */}
-        <div
-          className="absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-full"
-          style={{ backgroundColor: color }}
-        />
-
-        <div ref={contentRef} className="flex items-center gap-3 px-4 py-3.5">
+        <div ref={contentRef} className="flex items-center gap-3 px-3.5 py-3 sm:px-4">
           <CategoryIcon category={exp.category} color={color} />
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
-              <p className="text-sm font-bold truncate leading-snug">{getSubCategoryLabel(exp.category) ?? exp.category}</p>
+              <p className="truncate text-[15px] font-semibold leading-snug tracking-[-0.01em]">{getSubCategoryLabel(exp.category) ?? exp.category}</p>
               {exp.review_status === "pending" ? (
                 <button
                   onClick={(e) => { e.stopPropagation(); openReviewQueue(); }}
@@ -176,16 +183,16 @@ function SwipeRow({ exp, color, formatAmount, onEdit, onDelete, openId, setOpenI
                   Confirm
                 </button>
               ) : exp.origin === "sms" && (
-                <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-muted-foreground">
+                <span className="lg-chip shrink-0 rounded-full px-1.5 py-px text-[9px] font-semibold uppercase tracking-wider text-muted-foreground">
                   SMS
                 </span>
               )}
             </div>
-            {exp.note && (
-              <p className="text-xs text-muted-foreground truncate mt-0.5">{exp.note}</p>
-            )}
+            <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
+              {[time, exp.note].filter(Boolean).join(" · ")}
+            </p>
           </div>
-          <span className="text-sm font-black tabular-nums shrink-0" style={{ color }}>
+          <span className="shrink-0 text-[16px] font-semibold tabular-nums tracking-[-0.01em] transition-opacity sm:group-hover:opacity-0">
             {formatAmount(exp.amount)}
           </span>
         </div>
@@ -194,12 +201,12 @@ function SwipeRow({ exp, color, formatAmount, onEdit, onDelete, openId, setOpenI
         <div className="absolute right-3 top-1/2 -translate-y-1/2 hidden sm:flex items-center
           opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0
           transition-all duration-150 pointer-events-none group-hover:pointer-events-auto">
-          <div className="flex gap-0.5 rounded-xl border border-border/70 bg-card/95 shadow-sm px-0.5 py-0.5 backdrop-blur-sm">
-            <Button variant="ghost" size="icon" className="h-6 w-6 rounded-lg" onClick={onEdit}>
-              <Pencil className="h-3 w-3 text-muted-foreground" />
+          <div className="lg-chip flex gap-0.5 rounded-full p-1">
+            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full" onClick={onEdit} aria-label="Edit">
+              <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
             </Button>
-            <Button variant="ghost" size="icon" className="h-6 w-6 rounded-lg hover:bg-rose-500/10" onClick={onDelete}>
-              <Trash2 className="h-3 w-3 text-rose-500" />
+            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full hover:bg-rose-500/10" onClick={onDelete} aria-label="Delete">
+              <Trash2 className="h-3.5 w-3.5 text-rose-500" />
             </Button>
           </div>
         </div>
@@ -221,8 +228,6 @@ export function ExpenseList({ expenses, title }: ExpenseListProps) {
   function resolveColor(category: string): string {
     return getCategoryColor(category, customCategories);
   }
-
-  const dayTotal = expenses.reduce((sum, exp) => sum + exp.amount, 0);
 
   const handleDelete = async (id: string) => {
     try {
@@ -255,33 +260,15 @@ export function ExpenseList({ expenses, title }: ExpenseListProps) {
         </p>
       )}
 
-      {/* Day total */}
-      <div className="flex items-center justify-end mb-4">
-        <div className="relative group">
-          <div className="absolute -inset-0.5 bg-gradient-to-r from-violet-500/20 via-blue-500/20 to-cyan-500/20 rounded-full blur-lg opacity-0 group-hover:opacity-100 transition-all duration-500" />
-          <div className="relative inline-flex items-center gap-3 rounded-full bg-gradient-to-r from-violet-500/10 via-blue-500/10 to-cyan-500/10 border border-violet-200/30 px-4 py-2.5 shadow-lg shadow-violet-500/5 backdrop-blur-sm">
-            <div className="flex items-center justify-center w-5 h-5 rounded-full bg-gradient-to-br from-violet-500 to-blue-500 text-white">
-              <span className="text-[10px] font-black">Σ</span>
-            </div>
-            <span className="text-xs font-bold uppercase tracking-wider text-violet-600 dark:text-violet-400">
-              Total
-            </span>
-            <span className="text-sm font-black bg-gradient-to-r from-violet-600 to-blue-600 bg-clip-text text-transparent tabular-nums">
-              {formatAmount(dayTotal)}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <p className="sm:hidden text-[10px] text-muted-foreground/35 text-right mb-1.5 select-none pr-1">
+      <p className="mb-1 select-none pr-2 text-right text-[11px] text-muted-foreground/50 sm:hidden">
         ← swipe to edit · delete
       </p>
 
-      <div className="rounded-2xl border border-border/60 overflow-hidden divide-y divide-border/40 shadow-sm">
+      <div className="space-y-2">
         {expenses.map((exp, idx) => (
           <div
             key={exp.id}
-            style={{ animation: "rowIn 0.3s ease both", animationDelay: `${idx * 35}ms` }}
+            style={{ animation: "rowIn 0.45s cubic-bezier(0.32,0.72,0,1) both", animationDelay: `${idx * 45}ms` }}
           >
             <SwipeRow
               exp={exp}
@@ -298,7 +285,7 @@ export function ExpenseList({ expenses, title }: ExpenseListProps) {
 
       <style>{`
         @keyframes rowIn {
-          from { opacity: 0; transform: translateY(6px); }
+          from { opacity: 0; transform: translateY(10px) scale(0.98); }
           to   { opacity: 1; transform: translateY(0); }
         }
       `}</style>
