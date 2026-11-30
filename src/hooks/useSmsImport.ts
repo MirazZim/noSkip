@@ -161,6 +161,54 @@ export function useLastSms(source: "sms" | "email") {
   });
 }
 
+export type RecentImport = Pick<
+  SmsMessage, "id" | "created_at" | "merchant" | "amount" | "currency" | "status" | "source" | "kind" | "provider" | "direction"
+>;
+
+/** The latest messages from both channels, for the live feed in Settings. */
+export function useRecentImports(limit = 6) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["sms-messages", user?.id, "recent", limit],
+    queryFn: async () => {
+      const { data, error } = await db
+        .from("sms_messages")
+        .select("id, created_at, merchant, amount, currency, status, source, kind, provider, direction")
+        .order("created_at", { ascending: false })
+        .limit(limit);
+      if (error) throw error;
+      return (data ?? []) as RecentImport[];
+    },
+    enabled: !!user,
+  });
+}
+
+/** This month's imports: how many payments came in, and how much was filed as spending. */
+export function useImportStats() {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["sms-messages", user?.id, "stats"],
+    queryFn: async () => {
+      const now = new Date();
+      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+      const { data, error } = await db
+        .from("sms_messages")
+        .select("status, amount, currency")
+        .gte("created_at", monthStart)
+        .neq("status", "duplicate");
+      if (error) throw error;
+      const rows = (data ?? []) as Pick<SmsMessage, "status" | "amount" | "currency">[];
+      return {
+        payments: rows.length,
+        spent: rows
+          .filter((r) => r.status === "expense" && r.currency === "BDT")
+          .reduce((sum, r) => sum + (Number(r.amount) || 0), 0),
+      };
+    },
+    enabled: !!user,
+  });
+}
+
 // ─── Import keys (per user, per channel; see create_ingest_key) ──────────────
 
 export type IngestChannel = "gmail" | "shortcut";

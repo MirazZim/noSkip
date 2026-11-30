@@ -1,6 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { format, formatDistanceToNow, parseISO } from "date-fns";
-import { ArrowRight, Check, Copy, KeyRound, Loader2, Pencil, Receipt, Trash2, X, Zap } from "lucide-react";
+import { Check, Copy, KeyRound, Loader2, Pencil, Trash2, X } from "lucide-react";
+import { ImportHero } from "@/components/expenses/setup/ImportHero";
+import { ImportFeed } from "@/components/expenses/setup/ImportFeed";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -9,14 +11,14 @@ import { CategorySelector } from "@/components/expenses/AddExpenseDialog";
 import { PasteSms } from "@/components/expenses/ReviewQueueDialog";
 import { GmailSetup, SetupPanel, useGmailHealth } from "@/components/expenses/GmailImportSettings";
 import {
-  GmailTile, MessagesTile, NotificationMock, RunImmediatelyMock, SourceCard, Step, Steps, StatusDot,
+  GmailTile, MessagesTile, NotificationMock, RunImmediatelyMock, SourceCard, Step, Steps,
   TriggerMock, UrlActionMock, type Health,
 } from "@/components/expenses/setup/SetupVisuals";
 import { EXPENSE_CATEGORIES, getCategoryDisplayLabel } from "@/hooks/useExpenses";
 import { useCustomCategories } from "@/hooks/useCustomCategories";
 import {
-  AUTO_CONFIRM_AFTER, openReviewQueue,
-  useCreateIngestKey, useIngestKeys, useLastSms, usePendingExpenses, useReviewSms,
+  AUTO_CONFIRM_AFTER,
+  useCreateIngestKey, useIngestKeys, useLastSms,
   useMerchantRules, useUpdateMerchantRule, useDeleteMerchantRule,
   type MerchantRule,
 } from "@/hooks/useSmsImport";
@@ -62,89 +64,18 @@ function useSmsHealth(): { health: Health; status: string; detail?: string } {
 }
 
 export function SmsImportSettings() {
+  const sms = useSmsHealth();
+  const gmail = useGmailHealth();
   return (
     <>
-      <ImportOverview />
+      <ImportHero sms={sms.health} gmail={gmail.health} />
       <ImportSources />
+      <ImportFeed />
       <SettingsGroup className="px-4 py-3 sm:px-5">
         <PasteSms bare />
       </SettingsGroup>
       <MerchantRulesCard />
     </>
-  );
-}
-
-// ─── How it works ─────────────────────────────────────────────────────────────
-
-function ImportOverview() {
-  const sms = useSmsHealth();
-  const gmail = useGmailHealth();
-  const { data: pending = [] } = usePendingExpenses();
-  const { data: review = [] } = useReviewSms();
-  const waiting = pending.length + review.length;
-
-  const source = (tile: ReactNode, name: string, health: Health) => (
-    <div className="flex items-center gap-2 rounded-xl bg-foreground/[0.04] py-1.5 pl-1.5 pr-2.5">
-      {tile}
-      <span className="text-xs font-medium">{name}</span>
-      <StatusDot health={health} />
-    </div>
-  );
-  const arrow = (
-    <span aria-hidden className="flex items-center text-muted-foreground/60">
-      <span className="h-px w-3 bg-gradient-to-r from-transparent to-current sm:w-6" />
-      <ArrowRight className="-ml-1 h-3.5 w-3.5" />
-    </span>
-  );
-  const node = (icon: ReactNode, name: string, note: string) => (
-    <div className="flex min-w-0 flex-col items-center gap-1 text-center">
-      {icon}
-      <span className="text-xs font-semibold">{name}</span>
-      <span className="text-[10px] leading-tight text-muted-foreground">{note}</span>
-    </div>
-  );
-
-  return (
-    <SettingsGroup>
-      <div className="space-y-4 p-4 sm:p-5">
-        <div>
-          <p className="text-sm font-semibold">Payments log themselves</p>
-          <p className="text-xs text-muted-foreground">
-            Every bank and bKash/Nagad alert is read and filed as an expense. You only confirm shops NoSkip hasn't learned yet.
-          </p>
-        </div>
-
-        <div className="flex items-center justify-between gap-1.5 rounded-2xl border border-border/60 bg-background/40 p-3 sm:gap-3 sm:p-4">
-          <div className="flex flex-col gap-1.5">
-            {source(<MessagesTile className="h-7 w-7 rounded-lg [&_svg]:h-4 [&_svg]:w-4" />, "SMS", sms.health)}
-            {source(<GmailTile className="h-7 w-7 rounded-lg [&_svg]:h-3.5 [&_svg]:w-3.5" />, "Gmail", gmail.health)}
-          </div>
-          {arrow}
-          {node(
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-foreground text-background shadow-sm">
-              <Zap className="h-5 w-5 fill-current" />
-            </span>,
-            "NoSkip", "reads amount & shop",
-          )}
-          {arrow}
-          {node(
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-              <Receipt className="h-5 w-5" />
-            </span>,
-            "Expenses", "learns your categories",
-          )}
-        </div>
-
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground">
-            {waiting > 0 ? <><b className="text-foreground">{waiting}</b> waiting for you to confirm</> : "Nothing waiting. You're all caught up."}
-          </p>
-          <Button variant="outline" size="sm" className="shrink-0 rounded-xl" onClick={openReviewQueue}>
-            Review queue
-          </Button>
-        </div>
-      </div>
-    </SettingsGroup>
   );
 }
 
@@ -166,11 +97,13 @@ function ImportSources() {
         <SourceCard
           tile={<MessagesTile />} title="iPhone SMS" {...sms}
           blurb="A Shortcut sends each bank and wallet SMS to NoSkip the moment it arrives."
+          glow="#34c759"
           selected={open === "sms"} onToggle={() => toggle("sms")}
         />
         <SourceCard
           tile={<GmailTile />} title="Gmail" {...gmail}
           blurb="Bank alert emails arrive within a minute, even with your phone off."
+          glow="conic-gradient(#ea4335, #fbbc04, #34a853, #4285f4, #ea4335)"
           selected={open === "gmail"} onToggle={() => toggle("gmail")}
         />
       </div>

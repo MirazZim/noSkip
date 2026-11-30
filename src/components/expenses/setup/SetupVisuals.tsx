@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, SVGProps } from "react";
 import { AlertTriangle, Check, ChevronDown, Globe, MessageSquare, Play } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -84,26 +84,47 @@ export function SourceHeader({ tile, title, health, status, detail, action }: {
   );
 }
 
+/** "Live" with a beating dot, or a quiet "Not connected". */
+export function LivePill({ live }: { live: boolean }) {
+  return live ? (
+    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+      <span className="relative flex h-1.5 w-1.5">
+        <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75 motion-safe:animate-ping" />
+        <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
+      </span>
+      Live
+    </span>
+  ) : (
+    <span className="inline-flex shrink-0 items-center rounded-full border border-border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+      Off
+    </span>
+  );
+}
+
 /** One import source in the row: its status, and a toggle for its setup steps below the row. */
-export function SourceCard({ tile, title, health, status, detail, blurb, selected, onToggle }: {
+export function SourceCard({ tile, title, health, status, detail, blurb, selected, onToggle, glow }: {
   tile: ReactNode; title: string; health: Health; status: string; detail?: string; blurb: string;
   selected: boolean; onToggle: () => void;
+  glow: string;   // the app's own colour, as a soft light behind its icon
 }) {
   return (
     <div className={cn(
-      "flex flex-col overflow-hidden rounded-[22px] border bg-card/70 backdrop-blur-xl transition-colors",
-      "shadow-[inset_0_1px_0_hsl(var(--foreground)/0.04)]",
-      selected ? "border-foreground/25" : "border-border/60",
+      "relative flex flex-col overflow-hidden rounded-[22px] border bg-card/70 backdrop-blur-xl transition-all duration-300",
+      "shadow-[inset_0_1px_0_hsl(var(--foreground)/0.04)] hover:-translate-y-0.5 hover:shadow-lg",
+      selected ? "border-foreground/25 shadow-lg" : "border-border/60",
     )}>
-      <div className="flex-1 space-y-3 p-4">
-        <SourceHeader tile={tile} title={title} health={health} status={status} detail={detail} />
+      <div aria-hidden className="pointer-events-none absolute -left-10 -top-12 h-36 w-36 rounded-full opacity-[0.18] blur-3xl"
+        style={{ background: glow }} />
+      <div className="relative flex-1 space-y-3 p-4">
+        <SourceHeader tile={tile} title={title} health={health} status={status} detail={detail}
+          action={health === "ok" ? <LivePill live /> : undefined} />
         <p className="text-xs leading-relaxed text-muted-foreground">{blurb}</p>
       </div>
       <button
         onClick={onToggle}
         aria-expanded={selected}
         className={cn(
-          "flex items-center justify-between border-t border-border/50 px-4 py-2.5 text-xs font-semibold transition-colors",
+          "relative flex items-center justify-between border-t border-border/50 px-4 py-2.5 text-xs font-semibold transition-colors",
           selected ? "bg-foreground/[0.05]" : "hover:bg-foreground/[0.03]",
           health === "off" && !selected && "text-emerald-600 dark:text-emerald-400",
         )}
@@ -131,9 +152,9 @@ export function MessagesTile({ className }: { className?: string }) {
   );
 }
 
-export function GmailLogo({ className }: { className?: string }) {
+export function GmailLogo(props: SVGProps<SVGSVGElement>) {
   return (
-    <svg viewBox="0 0 48 36" className={className} aria-hidden>
+    <svg viewBox="0 0 48 36" aria-hidden {...props}>
       <path fill="#4285F4" d="M3.3 36h7.6V17.5L0 9.4v23.3C0 34.5 1.5 36 3.3 36z" />
       <path fill="#34A853" d="M37.1 36h7.6c1.8 0 3.3-1.5 3.3-3.3V9.4l-10.9 8.1z" />
       <path fill="#FBBC04" d="M37.1 3.4v14.1L48 9.4V5c0-4.1-4.7-6.4-7.9-4z" />
