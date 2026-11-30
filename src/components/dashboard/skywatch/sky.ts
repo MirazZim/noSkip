@@ -1,5 +1,6 @@
 // Sky model for the dashboard's sky watch: continuous time-of-day colours,
-// where the sun / moon sit, the real moon phase, and the star furniture.
+// where the sun / moon sit, the real moon phase, and the card's furniture
+// (clouds, city lights, aurora). The stars themselves are in stars.ts.
 // Pure (no React) so it can be unit-tested.
 
 export const SUNRISE = 6 * 60;   // nominal sunrise, minutes after midnight
@@ -88,7 +89,7 @@ export const DAY_STOPS = KEYS.map((k) => ({ offset: k.m / 1440, color: k.light }
 // ── The sun in the sky, for the dial's all-sky view ──────────────────────────
 // A mid-latitude sky at the equinox, so the sun rises due east at 6:00, crosses
 // the south at noon and sets due west at 18:00 (matching SUNRISE / SUNSET).
-const LATITUDE = 24;
+export const LATITUDE = 24;
 const RAD = Math.PI / 180;
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
@@ -207,58 +208,7 @@ export function moonLitPath(cx: number, cy: number, r: number, p: number) {
   return `M ${cx} ${cy - r} A ${r} ${r} 0 0 ${limb} ${cx} ${cy + r} A ${rx} ${r} 0 0 ${term} ${cx} ${cy - r} Z`;
 }
 
-// ── Star furniture ────────────────────────────────────────────────────────────
-
-// Star colours by temperature, hot blue-white to cool orange, and how common each is.
-const STAR_COLOURS: [string, number][] = [
-  ["#A9BFFF", 0.08], ["#CAD7FF", 0.17], ["#F2F4FF", 0.35], ["#FFF6EA", 0.22], ["#FFE2B8", 0.12], ["#FFC58A", 0.06],
-];
-
-/** A deterministic star field across the dial (120×120 space). `b` is brightness 0..1 —
- *  most stars are faint, a few are bright, so they come out in that order at dusk. */
-export const STAR_FIELD = (() => {
-  let seed = 23;
-  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const out: { x: number; y: number; r: number; b: number; color: string; tw: number; d: number }[] = [];
-  while (out.length < 160) {
-    const x = 6 + rnd() * 108, y = 6 + rnd() * 108;
-    if ((x - 60) ** 2 + (y - 60) ** 2 >= 52 ** 2) continue;
-    const b = Math.pow(rnd(), 3.2);
-    let pick = rnd(), color = STAR_COLOURS[0][0];
-    for (const [c, w] of STAR_COLOURS) { if ((pick -= w) <= 0) { color = c; break; } }
-    out.push({ x, y, r: 0.2 + b * 0.75, b, color, tw: 2 + rnd() * 3, d: rnd() * 4 });
-  }
-  return out;
-})();
-
-/** How visible a star of brightness `b` is when the sky shows `stars` (0..1). */
-export const starVisibility = (b: number, stars: number) => clamp01((stars * 1.25 - (1 - b)) * 2.5);
-
-/** Constellations as offsets from the dial centre: stars + the lines joining them. */
-export const CONSTELLATIONS: { stars: [number, number][]; lines: [number, number][] }[] = [
-  { // Big Dipper
-    stars: [[-38, -14], [-31, -19], [-24, -18], [-18, -14], [-17, -6], [-9, -4], [-10, -12]],
-    lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 3]],
-  },
-  { // Orion
-    stars: [[14, 14], [27, 12], [18, 22], [21, 23], [24, 24], [28, 35], [15, 33]],
-    lines: [[0, 2], [1, 4], [2, 3], [3, 4], [2, 6], [4, 5], [0, 1]],
-  },
-  { // Cassiopeia
-    stars: [[-2, -42], [5, -36], [11, -41], [17, -34], [24, -39]],
-    lines: [[0, 1], [1, 2], [2, 3], [3, 4]],
-  },
-];
-
-/** Stars over the card itself (percent positions). */
-export const CARD_STARS = [
-  { x: 6, y: 10, s: 1.5, d: 0 }, { x: 14, y: 22, s: 2, d: 0.7 }, { x: 22, y: 6, s: 1.5, d: 1.4 },
-  { x: 31, y: 16, s: 1, d: 0.2 }, { x: 38, y: 30, s: 1.5, d: 1.9 }, { x: 46, y: 9, s: 2, d: 0.9 },
-  { x: 53, y: 24, s: 1, d: 1.2 }, { x: 61, y: 5, s: 1.5, d: 0.4 }, { x: 68, y: 18, s: 1, d: 2.1 },
-  { x: 74, y: 8, s: 2, d: 1.6 }, { x: 81, y: 27, s: 1.5, d: 0.6 }, { x: 88, y: 12, s: 1, d: 1.8 },
-  { x: 94, y: 22, s: 1.5, d: 0.3 }, { x: 10, y: 40, s: 1, d: 1.1 }, { x: 58, y: 40, s: 1, d: 2.4 },
-  { x: 90, y: 42, s: 1, d: 0.8 },
-];
+// ── The card's furniture ──────────────────────────────────────────────────────
 
 /** Drifting daytime clouds over the card. */
 export const CLOUDS = [
@@ -306,17 +256,12 @@ export const SKYWATCH_CSS = `
 @keyframes sko-drift { from { transform: translateX(0); } to { transform: translateX(-16px); } }
 @keyframes sko-flipx { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(-1); } }
 @keyframes sko-flipy { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(-1); } }
-@keyframes sko-shoot {
-  0% { transform: translate(0, 0); opacity: 0; }
-  1.5% { opacity: 1; }
-  7% { transform: translate(-46px, 26px); opacity: 0; }
-  100% { transform: translate(-46px, 26px); opacity: 0; }
-}
-@keyframes sko-card-shoot {
-  0% { transform: translate(0, 0) rotate(-28deg); opacity: 0; }
-  2% { opacity: 1; }
-  9% { transform: translate(-180px, 96px) rotate(-28deg); opacity: 0; }
-  100% { transform: translate(-180px, 96px) rotate(-28deg); opacity: 0; }
+/* A meteor on the dial: streaks along its own heading, flaring then burning out */
+@keyframes sko-meteor {
+  0% { transform: translateX(0); opacity: 0; }
+  15% { opacity: 1; }
+  70% { opacity: 0.85; }
+  100% { transform: translateX(24px); opacity: 0; }
 }
 @keyframes sko-wave { from { transform: scale(0.15); opacity: 0.75; } to { transform: scale(1); opacity: 0; } }
 @keyframes sko-flash { from { stroke-opacity: 0.9; } to { stroke-opacity: 0; } }
@@ -359,6 +304,16 @@ export const SKYWATCH_CSS = `
 @keyframes sko-cloud { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 @keyframes sko-twinkle { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 @keyframes sko-scint { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+/* Stars on the dial twinkle unevenly, the way scintillation does: a gentle flicker overhead… */
+@keyframes sko-twk {
+  0%, 100% { opacity: 1; } 9% { opacity: 0.78; } 17% { opacity: 0.97; } 31% { opacity: 0.84; } 42% { opacity: 1; }
+  55% { opacity: 0.74; } 63% { opacity: 0.93; } 78% { opacity: 0.8; } 89% { opacity: 0.98; }
+}
+/* …and a hard one low down, where the light crosses the most air */
+@keyframes sko-twk-low {
+  0%, 100% { opacity: 1; } 8% { opacity: 0.45; } 15% { opacity: 0.95; } 24% { opacity: 0.6; } 33% { opacity: 1; }
+  45% { opacity: 0.4; } 52% { opacity: 0.85; } 64% { opacity: 0.55; } 73% { opacity: 1; } 86% { opacity: 0.5; }
+}
 @keyframes sko-rain { from { transform: translateY(0); } to { transform: translateY(150px); } }
 @keyframes sko-snow {
   0% { transform: translate(0, 0); }

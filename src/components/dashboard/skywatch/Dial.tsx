@@ -1,5 +1,7 @@
 import { useId, type CSSProperties } from "react";
-import { CONSTELLATIONS, LUME, STAR_FIELD, WATCH_VIEWBOX, atmosphere, mixHex, moonLitPath, starVisibility, type Sky } from "./sky";
+import { LUME, WATCH_VIEWBOX, atmosphere, mixHex, moonLitPath, sunPosition, type Sky } from "./sky";
+import { DialMeteors, DialStars } from "./DialStars";
+import { limitingMag, localSiderealDeg, zoneLongitude } from "./stars";
 import type { Tone } from "./repeater";
 import type { SkyWeather } from "./weather";
 import type { Strike } from "./WeatherCanvas";
@@ -13,10 +15,11 @@ import type { Strike } from "./WeatherCanvas";
 //   sky       — an all-sky view looking straight up (zenith in the middle,
 //               horizon at the rim): the sun's halo where the sun really is,
 //               sunrise / sunset glow with the Earth's shadow opposite, lit
-//               clouds drifting by day, and at night stars in their real colours
-//               coming out brightest-first, the Milky Way and constellations,
-//               all wheeling once a day; shooting stars after dark, and an
-//               aurora once every habit is done;
+//               clouds drifting by day, and at night the real sky (DialStars):
+//               every star in its true place and colour, coming out
+//               brightest-first, with the planets, the Milky Way and the
+//               constellations, all turning about the pole; meteors after
+//               dark, and an aurora once every habit is done;
 //   chapter   — applied rose-gold batons and a minute track;
 //   planets   — your habits on the outer orbit: polished gold once done, bigger
 //               with a longer streak, ringed at 7 days, with a moon at 30;
@@ -198,6 +201,7 @@ export function CaseLugs({ rg }: { rg: string }) {
 
 export interface DialProps {
   t: number;                 // minutes since today's midnight (the time shown)
+  shownAt: number;           // the moment shown (unix ms): where the stars stand
   carriage: number;          // carriage angle in degrees (real seconds, never wraps)
   sky: Sky;
   moon: number;              // moon phase 0..1
@@ -214,11 +218,10 @@ export interface DialProps {
   lightning: Strike | null;    // the latest lightning strike in the card's storm
 }
 
-export function Dial({ t, carriage, sky, moon, moonLabel, habits, bursts, lume, tilt, crownOut, strike, chiming, label, weather, lightning }: DialProps) {
+export function Dial({ t, shownAt, carriage, sky, moon, moonLabel, habits, bursts, lume, tilt, crownOut, strike, chiming, label, weather, lightning }: DialProps) {
   const uid = useId().replace(/:/g, "");
   const hourDeg = (t / 60) * 30;
   const minDeg = t * 6;
-  const skyDeg = -(t / 1440) * 360;           // constellations wheel once a day
   const allDone = habits.length > 0 && habits.every((h) => h.done);
   // Where the light comes from: top-left, swinging as the watch tilts.
   const light = 315 + tilt.x * 50 + tilt.y * 30;
@@ -253,7 +256,13 @@ export function Dial({ t, carriage, sky, moon, moonLabel, habits, bursts, lume, 
   const sunX = C + atm.sun.x * DIAL_R, sunY = C + atm.sun.y * DIAL_R;
   const sunR = Math.hypot(atm.sun.x, atm.sun.y) || 1;
   const antiX = C - (atm.sun.x / sunR) * DIAL_R * 1.05, antiY = C - (atm.sun.y / sunR) * DIAL_R * 1.05;
-  const milkyWay = lume ? 0 : Math.max(0, (starAmt - 0.5) / 0.5) * 0.55;
+  // The real sky overhead: the faintest star the dial shows (the first bright ones at dusk, as on
+  // the card, but no fainter than 4th magnitude at night, the dial is small; lume paints only the
+  // brightest), how the sky is turned, and how strongly the Milky Way shows (as on the card).
+  const skyLim = limitingMag(sunPosition(t).alt, moon);
+  const starLim = lume ? 1.6 : Math.min(4.3, skyLim);
+  const lst = localSiderealDeg(shownAt, zoneLongitude(new Date(shownAt)));
+  const milkyWay = lume ? 0 : Math.max(0, Math.min(1, (skyLim - 4.4) / 1.1)) * 0.5 * Math.pow(1 - cover, 1.5);
   // Clouds blow across the dial as the day goes by — faster, and the real way, in the wind.
   const drift = t * 0.4 * (wx ? 1 + wx.wind * 5 : 1);
   const driftX = drift * (wx ? wx.windX : 1), driftY = drift * (wx ? wx.windY : 0);
@@ -308,11 +317,6 @@ export function Dial({ t, carriage, sky, moon, moonLabel, habits, bursts, lume, 
           <stop offset="42%" stopColor="#F9A8D4" stopOpacity={0.32} />
           <stop offset="72%" stopColor="#F9A8D4" stopOpacity={0} />
         </radialGradient>
-        <linearGradient id={`mwband-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#fff" stopOpacity={0} />
-          <stop offset="50%" stopColor="#fff" stopOpacity={1} />
-          <stop offset="100%" stopColor="#fff" stopOpacity={0} />
-        </linearGradient>
         {/* Clouds: fractal noise thresholded into cloud masses, then lit from the sun's direction */}
         <filter id={`clouds-${uid}`} x="0" y="0" width="1" height="1" colorInterpolationFilters="sRGB">
           <feTurbulence type="fractalNoise" baseFrequency="0.028 0.05" numOctaves={4} seed={9} result="noise" />
@@ -332,12 +336,6 @@ export function Dial({ t, carriage, sky, moon, moonLabel, habits, bursts, lume, 
           <feGaussianBlur in="mass" stdDeviation="0.6" result="soft" />
           <feFlood floodColor="#EEF1FF" result="glow" />
           <feComposite in="glow" in2="soft" operator="in" />
-        </filter>
-        {/* The Milky Way: mottled noise inside a soft band */}
-        <filter id={`mw-${uid}`} x="0" y="0" width="1" height="1" colorInterpolationFilters="sRGB">
-          <feTurbulence type="fractalNoise" baseFrequency="0.11" numOctaves={3} seed={4} result="noise" />
-          <feColorMatrix in="noise" type="matrix" values="0 0 0 0 0.85  0 0 0 0 0.88  0 0 0 0 1  2.2 0 0 0 -0.75" result="neb" />
-          <feComposite in="neb" in2="SourceGraphic" operator="arithmetic" k1={1} k2={0} k3={0} k4={0} />
         </filter>
         <radialGradient id={`sun-${uid}`} cx="40%" cy="35%" r="75%">
           <stop offset="0%" stopColor="#FFFDF0" />
@@ -399,10 +397,6 @@ export function Dial({ t, carriage, sky, moon, moonLabel, habits, bursts, lume, 
         <linearGradient id={`sweep-${uid}`} x1="0" y1="0" x2="1" y2="0">
           <stop offset="0%" stopColor="#fff" stopOpacity={0} />
           <stop offset="50%" stopColor="#fff" stopOpacity={0.75} />
-          <stop offset="100%" stopColor="#fff" stopOpacity={0} />
-        </linearGradient>
-        <linearGradient id={`shoot-${uid}`} x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="#fff" stopOpacity={1} />
           <stop offset="100%" stopColor="#fff" stopOpacity={0} />
         </linearGradient>
         <linearGradient id={`aurora-${uid}`} x1="0" y1="0" x2="0" y2="1">
@@ -520,37 +514,16 @@ export function Dial({ t, carriage, sky, moon, moonLabel, habits, bursts, lume, 
             <circle cx={C} cy={C} r={DIAL_R + 3} fill={mixHex("#7D8794", "#0B0F18", night)} opacity={gloom} />
           )}
 
-          {/* The night sky wheels once a day: Milky Way, stars, constellations */}
-          <g style={turn(skyDeg, C, C)}>
-            {milkyWay > 0.01 && (
-              <g transform={`rotate(-28 ${C} ${C})`} opacity={milkyWay}>
-                <rect x={C - 62} y={C - 4} width={124} height={26} fill={`url(#mwband-${uid})`} filter={`url(#mw-${uid})`} />
-                <rect x={C - 62} y={C + 7.5} width={124} height={3.5} fill="#000" fillOpacity={0.5} filter={`url(#soft-${uid})`} />
-              </g>
-            )}
-            {STAR_FIELD.map((s, i) => {
-              const vis = starVisibility(s.b, starAmt);
-              if (vis <= 0.01) return null;
-              const twinkles = s.b > 0.45;
-              return (
-                <g key={i} opacity={vis * (0.45 + 0.55 * s.b)}>
-                  {s.b > 0.7 && !lume && <circle cx={s.x} cy={s.y} r={s.r * 2.6} fill={s.color} opacity={0.18} />}
-                  <circle cx={s.x} cy={s.y} r={s.r} fill={lume ? LUME : s.color}
-                    className={twinkles ? "sko-anim" : undefined}
-                    style={twinkles ? { animation: `sko-scint ${s.tw.toFixed(2)}s ease-in-out ${s.d.toFixed(2)}s infinite` } : undefined} />
-                </g>
-              );
-            })}
-            {CONSTELLATIONS.map((c, ci) => (
-              <g key={ci} opacity={0.15 + 0.85 * starVisibility(0.85, starAmt)}>
-                {c.lines.map(([a, b], li) => (
-                  <line key={li}
-                    x1={C + c.stars[a][0]} y1={C + c.stars[a][1]} x2={C + c.stars[b][0]} y2={C + c.stars[b][1]}
-                    stroke={lume ? LUME : "#fff"} strokeOpacity={0.16} strokeWidth={0.3} />
-                ))}
-                {c.stars.map(([x, y], si) => <circle key={si} cx={C + x} cy={C + y} r={0.75} fill={lume ? LUME : "#F2F4FF"} />)}
-              </g>
-            ))}
+          {/* The real night sky overhead, turning about the pole: Milky Way, stars, planets,
+              constellations. Cloud hides it; the inputs are rounded so it redraws only as the sky moves. */}
+          <g opacity={lume ? 1 : 1 - 0.9 * Math.pow(cover, 1.5)}>
+            <DialStars
+              lst={Math.round(lst * 20) / 20}
+              lim={Math.round(starLim * 20) / 20}
+              lume={lume}
+              halfHour={Math.round(shownAt / 1_800_000)}
+              milkyWay={Math.round(milkyWay * 50) / 50}
+            />
           </g>
 
           {/* Clouds, lit gold and pink at sunrise and sunset, grey in the rain, dark at night.
@@ -613,11 +586,7 @@ export function Dial({ t, carriage, sky, moon, moonLabel, habits, bursts, lume, 
             </g>
           )}
 
-          {(sky.dark || lume) && cover < 0.6 && (
-            <g className="sko-anim" style={{ animation: "sko-shoot 9s ease-out 2s infinite" }}>
-              <line x1={92} y1={24} x2={104} y2={17} stroke={`url(#shoot-${uid})`} strokeWidth={0.8} strokeLinecap="round" />
-            </g>
-          )}
+          <DialMeteors on={(sky.dark || lume) && cover < 0.6} />
         </g>
 
         {/* ── Rain and snow, slanting with the wind ── */}

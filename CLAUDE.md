@@ -55,6 +55,11 @@ Frontend reads these from `.env` (Vite `import.meta.env`):
   - The pile: `lib/tomatoPile.ts` builds it, and a row with `completes_set` merges its set into one big tomato.
   - Drawing: `pileWorld.ts` is the tested physics, `tomatoArt.ts` draws it, and `useTilt.ts` turns phone tilt into gravity. iOS asks permission before tilt works.
 
+**Sky watch stars** are the real sky (`src/components/dashboard/skywatch/stars.ts`).
+- `starCatalog.ts` is generated from the Yale Bright Star Catalogue by `scripts/build-star-catalog.mjs` (do not hand-edit; the script's header has the download). It also holds the dial's constellation stick figures.
+- The sky turns with local sidereal time over `LATITUDE` (24°, as the nominal sun uses) and the device time zone's meridian. Planets come from JPL's Keplerian elements.
+- The card draws it on a canvas (`StarCanvas.tsx`, looking south); the dial draws it as SVG (`DialStars.tsx`, all-sky).
+
 **Feature flags** are resolved server-side via the `get_my_flags` RPC and read through `useFeatureFlag("flag_name")` (cached for the session). Admins manage flags under `/admin/flags`.
 
 **Currency** is per-user (`profiles.currency_preference`). Always format money with `formatAmount` from `useCurrency()` rather than hardcoding a symbol.

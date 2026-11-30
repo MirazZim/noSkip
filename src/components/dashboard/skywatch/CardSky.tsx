@@ -1,11 +1,13 @@
 import { memo, useId } from "react";
-import { AURORA_CURTAINS, CARD_STARS, CITY_LIGHTS, CLOUDS, celestial, mixHex, type Sky } from "./sky";
+import { AURORA_CURTAINS, CITY_LIGHTS, CLOUDS, celestial, mixHex, type Sky } from "./sky";
+import { StarCanvas } from "./StarCanvas";
 import type { SkyWeather } from "./weather";
 
 // ─── The card's own sky ───────────────────────────────────────────────────────
 // A small diorama behind the watch: the time-of-day sky, the sun (or moon)
-// glowing as it crosses the card on its arc, drifting clouds by day, stars and
-// shooting stars by night, and a skyline whose windows light up after dark.
+// glowing as it crosses the card on its arc, drifting clouds by day, the real
+// night sky after dark (StarCanvas: the true stars and planets, twinkling, with
+// the Milky Way and meteors), and a skyline whose windows light up after dark.
 // With a weather city set it also carries the real weather: an overcast wash,
 // a darker storm sky, greyer clouds and fog. The rain, snow and lightning
 // themselves are drawn over this by WeatherCanvas.
@@ -59,9 +61,11 @@ const Aurora = memo(function Aurora() {
   );
 });
 
-export function CardSky({ sky, minute, par, weather, aurora }: {
+export function CardSky({ sky, minute, shownAt, moon, par, weather, aurora }: {
   sky: Sky;
   minute: number;
+  shownAt: number;           // the moment shown (unix ms): where the stars stand
+  moon: number;              // moon phase 0..1: moonlight hides the faint stars
   par: { x: number; y: number };
   weather: SkyWeather | null;
   aurora: boolean;           // every habit done today
@@ -95,17 +99,10 @@ export function CardSky({ sky, minute, par, weather, aurora }: {
         }}
       />
 
-      {/* Stars */}
-      <div className="absolute inset-0" style={{ ...shift(-3), opacity: sky.stars * (1 - 0.85 * cover) }}>
-        {CARD_STARS.map((s, i) => (
-          <span key={i} className="sko-anim absolute rounded-full bg-white"
-            style={{ left: `${s.x}%`, top: `${s.y}%`, width: s.s, height: s.s, animation: `sko-twinkle 2.6s ease-in-out ${s.d}s infinite` }} />
-        ))}
+      {/* The real night sky: stars and planets in their true places, the Milky Way, meteors */}
+      <div className="absolute inset-0" style={shift(-3)}>
+        <StarCanvas shownAt={shownAt} minute={minute} moon={moon} cover={cover} />
       </div>
-      {sky.dark && cover < 0.6 && (
-        <span className="sko-anim absolute right-[12%] top-[10%] h-px w-16"
-          style={{ background: "linear-gradient(90deg, #fff, transparent)", animation: "sko-card-shoot 11s ease-out 4s infinite" }} />
-      )}
 
       {/* Overcast wash */}
       {gloom > 0.01 && (

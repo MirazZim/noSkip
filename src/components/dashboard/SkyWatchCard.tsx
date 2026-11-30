@@ -20,6 +20,9 @@ export type { HabitPlanet } from "./skywatch/Dial";
 //  • Drag around the dial (or along the day strip, or use the arrow keys) to
 //    travel through today — the crown pulls out, the sky, sun and stars follow,
 //    and the time rolls; let go and it glides back to now.
+//  • The stars are the real ones (stars.ts): the true night sky for the moment
+//    shown, overhead on the dial and toward the south over the card, turning
+//    as the hours go by, twinkling, with the planets and the Milky Way.
 //  • 🔔 plays a real minute repeater: the hours, quarters and minutes in bells.
 //  • ✦ lume: a glow-in-the-dark dial that slowly fades, like real lume.
 //  • ⚙ turns the watch over to show the movement, engraved for you.
@@ -268,7 +271,7 @@ export function DayCard({
       onPointerLeave={() => setPar({ x: 0, y: 0 })}
     >
       <style>{SKYWATCH_CSS}</style>
-      <CardSky sky={sky} minute={t} par={par} weather={weather} aurora={allDone} />
+      <CardSky sky={sky} minute={t} shownAt={shown.getTime()} moon={moon} par={par} weather={weather} aurora={allDone} />
       <WeatherCanvas weather={weather} night={sky.stars} watch={watchRef} ledge={barRef} text={textRef} footer={summaryRef} onStrike={onStrike} />
 
       <div className="relative flex flex-1 items-center gap-3 sm:gap-5">
@@ -384,6 +387,7 @@ export function DayCard({
               <div key={lumeKey} className="sko-anim" style={lume ? { animation: "sko-lume 40s ease-out forwards" } : undefined}>
                 <MemoDial
                   t={t}
+                  shownAt={shown.getTime()}
                   carriage={carriage}
                   sky={sky}
                   moon={moon}
