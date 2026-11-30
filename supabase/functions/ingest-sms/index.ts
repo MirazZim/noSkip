@@ -8,7 +8,7 @@ import {
 
 // ─── Env ──────────────────────────────────────────────────────────────────────
 // Deployed with --no-verify-jwt: the phone has no Supabase session, so it
-// authenticates with SMS_INGEST_SECRET instead. The in-app "Paste SMS" path
+// authenticates with an x-noskip-key instead (SMS_INGEST_SECRET or a per-user key). The in-app "Paste SMS" path
 // still sends a user JWT, which is verified here.
 
 const SUPABASE_URL     = Deno.env.get("SUPABASE_URL")!;
@@ -175,11 +175,24 @@ async function aiGuessCategory(
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
+// A key is either the owner's SMS_INGEST_SECRET, or a per-user key made in
+// Settings (ingest_keys, stored as a SHA-256 hash; see create_ingest_key).
 async function resolveUserId(req: Request): Promise<string | null> {
-  const key = req.headers.get("x-noskip-key");
-  if (key !== null) {
-    if (INGEST_SECRET.length < 16 || !INGEST_USER_ID) return null;
-    return timingSafeEqual(key.trim(), INGEST_SECRET) ? INGEST_USER_ID : null;
+  const raw = req.headers.get("x-noskip-key");
+  if (raw !== null) {
+    const key = raw.trim();
+    if (INGEST_SECRET.length >= 16 && INGEST_USER_ID && timingSafeEqual(key, INGEST_SECRET)) return INGEST_USER_ID;
+    if (!key.startsWith("nsk_") || key.length > 100) return null;
+
+    const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+    const { data, error } = await admin
+      .from("ingest_keys")
+      .update({ last_used_at: new Date().toISOString() })
+      .eq("key_hash", await sha256Hex(key))
+      .select("user_id")
+      .maybeSingle();
+    if (error) throw error;
+    return (data as { user_id: string } | null)?.user_id ?? null;
   }
 
   const jwt = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "").trim();

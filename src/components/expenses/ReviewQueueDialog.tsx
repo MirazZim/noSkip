@@ -1099,7 +1099,7 @@ function SmsReviewCard({
 
 // ─── Paste a missed SMS ───────────────────────────────────────────────────────
 
-export function PasteSms({ defaultOpen = false }: { defaultOpen?: boolean }) {
+export function PasteSms({ defaultOpen = false, bare = false }: { defaultOpen?: boolean; bare?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   const [text, setText] = useState("");
   const ingest = useIngestSms();
@@ -1121,7 +1121,8 @@ export function PasteSms({ defaultOpen = false }: { defaultOpen?: boolean }) {
     return (
       <button
         onClick={() => setOpen(true)}
-        className="flex w-full items-center justify-center gap-1.5 border-t border-border/40 pt-3 text-xs text-muted-foreground hover:text-foreground transition-colors"
+        className={cn("flex w-full items-center justify-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors",
+          !bare && "border-t border-border/40 pt-3")}
       >
         <ClipboardPaste className="h-3.5 w-3.5" /> Missed an SMS? Paste it
       </button>
@@ -1129,7 +1130,7 @@ export function PasteSms({ defaultOpen = false }: { defaultOpen?: boolean }) {
   }
 
   return (
-    <div className="space-y-2 border-t border-border/40 pt-3">
+    <div className={cn("space-y-2", !bare && "border-t border-border/40 pt-3")}>
       <Textarea
         value={text}
         onChange={(e) => setText(e.target.value)}

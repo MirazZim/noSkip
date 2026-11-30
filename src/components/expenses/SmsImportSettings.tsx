@@ -1,34 +1,41 @@
-import { useState } from "react";
-import { formatDistanceToNow, parseISO } from "date-fns";
-import { Check, ChevronDown, Copy, Pencil, Smartphone, Trash2, X } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useState, type ReactNode } from "react";
+import { format, formatDistanceToNow, parseISO } from "date-fns";
+import { ArrowRight, Check, Copy, KeyRound, Loader2, Pencil, Receipt, Trash2, X, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { SettingsGroup } from "@/components/settings/SettingsSection";
 import { CategorySelector } from "@/components/expenses/AddExpenseDialog";
 import { PasteSms } from "@/components/expenses/ReviewQueueDialog";
+import { GmailSetup, SetupPanel, useGmailHealth } from "@/components/expenses/GmailImportSettings";
+import {
+  GmailTile, MessagesTile, NotificationMock, RunImmediatelyMock, SourceCard, Step, Steps, StatusDot,
+  TriggerMock, UrlActionMock, type Health,
+} from "@/components/expenses/setup/SetupVisuals";
 import { EXPENSE_CATEGORIES, getCategoryDisplayLabel } from "@/hooks/useExpenses";
 import { useCustomCategories } from "@/hooks/useCustomCategories";
 import {
   AUTO_CONFIRM_AFTER, openReviewQueue,
-  useLastSms, useMerchantRules, useUpdateMerchantRule, useDeleteMerchantRule,
+  useCreateIngestKey, useIngestKeys, useLastSms, usePendingExpenses, useReviewSms,
+  useMerchantRules, useUpdateMerchantRule, useDeleteMerchantRule,
   type MerchantRule,
 } from "@/hooks/useSmsImport";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
 const ENDPOINT = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/ingest-sms`;
+const QUIET_AFTER_DAYS = 14;
 
-function CopyField({ label, value }: { label: string; value: string }) {
+function CopyField({ label, value, secret }: { label: string; value: string; secret?: boolean }) {
   const copy = async () => {
     try { await navigator.clipboard.writeText(value); toast.success(`${label} copied`); }
     catch { toast.error("Couldn't copy"); }
   };
   return (
-    <div className="flex items-center gap-2 rounded-xl bg-muted/60 px-3 py-2">
+    <div className={cn("flex items-center gap-2 rounded-xl px-3 py-2", secret ? "bg-emerald-500/10 ring-1 ring-emerald-500/30" : "bg-muted/60")}>
       <div className="min-w-0 flex-1">
         <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">{label}</p>
-        <p className="truncate font-mono text-xs">{value}</p>
+        <p className="truncate font-mono text-xs text-foreground">{value}</p>
       </div>
       <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={copy} aria-label={`Copy ${label}`}>
         <Copy className="h-3.5 w-3.5" />
@@ -37,93 +44,213 @@ function CopyField({ label, value }: { label: string; value: string }) {
   );
 }
 
+/** How the iPhone Shortcut is doing, for its card and the overview. */
+function useSmsHealth(): { health: Health; status: string; detail?: string } {
+  const { data: last } = useLastSms("sms");
+  const { data: keys = [] } = useIngestKeys();
+  if (!last) {
+    return keys.some((k) => k.channel === "shortcut")
+      ? { health: "wait", status: "Waiting for the first SMS" }
+      : { health: "off", status: "Not set up" };
+  }
+  const at = parseISO(last.created_at);
+  return {
+    health: Date.now() - at.getTime() < QUIET_AFTER_DAYS * 86_400_000 ? "ok" : "wait",
+    status: `Last SMS ${formatDistanceToNow(at, { addSuffix: true })}`,
+    detail: [last.merchant, last.amount ? `${last.currency} ${last.amount}` : null].filter(Boolean).join(" · ") || undefined,
+  };
+}
+
 export function SmsImportSettings() {
-  const { data: last } = useLastSms();
-  const [showSetup, setShowSetup] = useState(false);
-  const lastAt = last ? parseISO(last.created_at) : null;
-  const healthy = lastAt && Date.now() - lastAt.getTime() < 7 * 86_400_000;
+  return (
+    <>
+      <ImportOverview />
+      <ImportSources />
+      <SettingsGroup className="px-4 py-3 sm:px-5">
+        <PasteSms bare />
+      </SettingsGroup>
+      <MerchantRulesCard />
+    </>
+  );
+}
+
+// ─── How it works ─────────────────────────────────────────────────────────────
+
+function ImportOverview() {
+  const sms = useSmsHealth();
+  const gmail = useGmailHealth();
+  const { data: pending = [] } = usePendingExpenses();
+  const { data: review = [] } = useReviewSms();
+  const waiting = pending.length + review.length;
+
+  const source = (tile: ReactNode, name: string, health: Health) => (
+    <div className="flex items-center gap-2 rounded-xl bg-foreground/[0.04] py-1.5 pl-1.5 pr-2.5">
+      {tile}
+      <span className="text-xs font-medium">{name}</span>
+      <StatusDot health={health} />
+    </div>
+  );
+  const arrow = (
+    <span aria-hidden className="flex items-center text-muted-foreground/60">
+      <span className="h-px w-3 bg-gradient-to-r from-transparent to-current sm:w-6" />
+      <ArrowRight className="-ml-1 h-3.5 w-3.5" />
+    </span>
+  );
+  const node = (icon: ReactNode, name: string, note: string) => (
+    <div className="flex min-w-0 flex-col items-center gap-1 text-center">
+      {icon}
+      <span className="text-xs font-semibold">{name}</span>
+      <span className="text-[10px] leading-tight text-muted-foreground">{note}</span>
+    </div>
+  );
+
+  return (
+    <SettingsGroup>
+      <div className="space-y-4 p-4 sm:p-5">
+        <div>
+          <p className="text-sm font-semibold">Payments log themselves</p>
+          <p className="text-xs text-muted-foreground">
+            Every bank and bKash/Nagad alert is read and filed as an expense. You only confirm shops NoSkip hasn't learned yet.
+          </p>
+        </div>
+
+        <div className="flex items-center justify-between gap-1.5 rounded-2xl border border-border/60 bg-background/40 p-3 sm:gap-3 sm:p-4">
+          <div className="flex flex-col gap-1.5">
+            {source(<MessagesTile className="h-7 w-7 rounded-lg [&_svg]:h-4 [&_svg]:w-4" />, "SMS", sms.health)}
+            {source(<GmailTile className="h-7 w-7 rounded-lg [&_svg]:h-3.5 [&_svg]:w-3.5" />, "Gmail", gmail.health)}
+          </div>
+          {arrow}
+          {node(
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-foreground text-background shadow-sm">
+              <Zap className="h-5 w-5 fill-current" />
+            </span>,
+            "NoSkip", "reads amount & shop",
+          )}
+          {arrow}
+          {node(
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+              <Receipt className="h-5 w-5" />
+            </span>,
+            "Expenses", "learns your categories",
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs text-muted-foreground">
+            {waiting > 0 ? <><b className="text-foreground">{waiting}</b> waiting for you to confirm</> : "Nothing waiting. You're all caught up."}
+          </p>
+          <Button variant="outline" size="sm" className="shrink-0 rounded-xl" onClick={openReviewQueue}>
+            Review queue
+          </Button>
+        </div>
+      </div>
+    </SettingsGroup>
+  );
+}
+
+// ─── The two sources, side by side ────────────────────────────────────────────
+
+type Source = "sms" | "gmail";
+
+function ImportSources() {
+  const sms = useSmsHealth();
+  const gmail = useGmailHealth();
+  // Until you choose, a source that isn't set up shows its steps
+  const [chosen, setChosen] = useState<Source | null | undefined>(undefined);
+  const open = chosen !== undefined ? chosen : sms.health === "off" ? "sms" : gmail.health === "off" ? "gmail" : null;
+  const toggle = (s: Source) => setChosen(open === s ? null : s);
 
   return (
     <>
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm font-medium flex items-center gap-2">
-            <Smartphone className="h-4 w-4" /> SMS Auto-Import
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-start gap-3">
-            <span
-              className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", healthy ? "bg-emerald-500" : "bg-muted-foreground/40")}
-            />
-            <div className="min-w-0 flex-1 text-sm">
-              {lastAt ? (
-                <>
-                  <p className="font-medium">Last SMS {formatDistanceToNow(lastAt, { addSuffix: true })}</p>
-                  <p className="text-xs text-muted-foreground truncate">
-                    {last?.merchant ?? "Unknown"}{last?.amount ? ` · ${last.currency} ${last.amount}` : ""}
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p className="font-medium">Waiting for the first SMS</p>
-                  <p className="text-xs text-muted-foreground">Set up the iPhone Shortcut below, then make any card or bKash payment.</p>
-                </>
-              )}
-            </div>
-            <Button variant="outline" size="sm" className="rounded-xl shrink-0" onClick={openReviewQueue}>
-              Review queue
-            </Button>
-          </div>
-
-          <div className="rounded-2xl border border-border/60">
-            <button
-              onClick={() => setShowSetup((s) => !s)}
-              className="flex w-full items-center justify-between px-4 py-3 text-sm font-medium"
-            >
-              iPhone setup (one time)
-              <ChevronDown className={cn("h-4 w-4 transition-transform", showSetup && "rotate-180")} />
-            </button>
-            {showSetup && (
-              <div className="space-y-3 border-t border-border/60 px-4 py-3 text-sm">
-                <ol className="list-decimal space-y-2 pl-4 text-muted-foreground">
-                  <li>
-                    Shortcuts → <b className="text-foreground">Automation</b> → <b className="text-foreground">+</b> →{" "}
-                    <b className="text-foreground">Message</b>. Set <i>Message Contains</i> to <code>TrxID</code>.
-                    Repeat with <code>TxnID</code>, <code>BDT</code> and <code>Tk</code>. iOS matches one exact phrase per
-                    automation, so each keyword needs its own.
-                  </li>
-                  <li>Choose <b className="text-foreground">Run Immediately</b> (turn off "Notify When Run").</li>
-                  <li>
-                    Add <b className="text-foreground">Get Contents of URL</b> with method <b className="text-foreground">POST</b>,
-                    the URL and header below, and a <b className="text-foreground">JSON</b> body: key <code>text</code> ={" "}
-                    <i>Shortcut Input → Content</i>, key <code>sender</code> = <i>Shortcut Input → Sender</i>.
-                  </li>
-                  <li>
-                    Optional: add <b className="text-foreground">Get Dictionary Value</b> <code>message</code> →{" "}
-                    <b className="text-foreground">Show Notification</b> to see "Tk 120 · Foodpanda → Food Delivery".
-                  </li>
-                  <li>
-                    Tap <b className="text-foreground">▶ Run</b> once by hand and allow network access. Otherwise iOS stops
-                    the automation with "interrupted".
-                  </li>
-                </ol>
-                <CopyField label="URL" value={ENDPOINT} />
-                <CopyField label="Header name" value="x-noskip-key" />
-                <p className="text-xs text-muted-foreground">
-                  The header value is your <code>SMS_INGEST_SECRET</code> Supabase secret. Several automations firing for one
-                  SMS is fine: duplicates are dropped by TrxID. OTP and promo SMS are never stored.
-                </p>
-              </div>
-            )}
-          </div>
-
-          <PasteSms defaultOpen />
-        </CardContent>
-      </Card>
-
-      <MerchantRulesCard />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <SourceCard
+          tile={<MessagesTile />} title="iPhone SMS" {...sms}
+          blurb="A Shortcut sends each bank and wallet SMS to NoSkip the moment it arrives."
+          selected={open === "sms"} onToggle={() => toggle("sms")}
+        />
+        <SourceCard
+          tile={<GmailTile />} title="Gmail" {...gmail}
+          blurb="Bank alert emails arrive within a minute, even with your phone off."
+          selected={open === "gmail"} onToggle={() => toggle("gmail")}
+        />
+      </div>
+      {open === "sms" && <IphoneSetup />}
+      {open === "gmail" && <GmailSetup />}
     </>
+  );
+}
+
+// ─── iPhone Shortcut ──────────────────────────────────────────────────────────
+
+function IphoneSetup() {
+  const { health } = useSmsHealth();
+  const { data: keys = [] } = useIngestKeys();
+  const createKey = useCreateIngestKey();
+  const shortcutKey = keys.find((k) => k.channel === "shortcut") ?? null;
+  const [madeKey, setMadeKey] = useState<string | null>(null);
+
+  const makeKey = async () => {
+    try {
+      setMadeKey(await createKey.mutateAsync("shortcut"));
+      toast.success("Key made", { description: "Copy it into the Shortcut's header now: it's only shown once" });
+    } catch {
+      toast.error("Couldn't make a key. Try again.");
+    }
+  };
+
+  return (
+    <SetupPanel title="Set up iPhone SMS" note="5 minutes, once, in the Shortcuts app. OTPs and promos are never stored.">
+            <Steps>
+              <Step n={1} title="Make an automation for messages" visual={<TriggerMock />}>
+                <p>
+                  Open <b className="text-foreground">Shortcuts → Automation → +</b> and pick{" "}
+                  <b className="text-foreground">Message</b>. Set <i>Message Contains</i> to <code>TrxID</code>. iOS matches one
+                  word per automation, so repeat this for <code>TxnID</code>, <code>BDT</code> and <code>Tk</code>.
+                </p>
+              </Step>
+
+              <Step n={2} title="Let it run by itself" visual={<RunImmediatelyMock />}>
+                <p>Choose <b className="text-foreground">Run Immediately</b> and turn off <i>Notify When Run</i>.</p>
+              </Step>
+
+              <Step n={3} title="Send the SMS to NoSkip" visual={<UrlActionMock />}>
+                <p>
+                  Add the action <b className="text-foreground">Get Contents of URL</b>. Fill it in with the values below,
+                  and a <b className="text-foreground">JSON</b> body with <code>text</code> = <i>Shortcut Input → Content</i> and{" "}
+                  <code>sender</code> = <i>Shortcut Input → Sender</i>.
+                </p>
+                <div className="space-y-1.5">
+                  <CopyField label="URL" value={ENDPOINT} />
+                  <CopyField label="Header name" value="x-noskip-key" />
+                  {madeKey ? (
+                    <CopyField label="Header value · your key, shown once" value={madeKey} secret />
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-border px-3 py-2">
+                      <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                      <span className="min-w-0 flex-1">
+                        {shortcutKey
+                          ? `Header value: your key from ${format(parseISO(shortcutKey.created_at), "d MMM yyyy")}. Lost it? A new one replaces it.`
+                          : "Header value: your private key."}
+                      </span>
+                      <Button size="sm" variant={shortcutKey ? "outline" : "default"} className="h-7 rounded-lg"
+                        onClick={makeKey} disabled={createKey.isPending}>
+                        {createKey.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        {shortcutKey ? "Make a new key" : "Make my key"}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </Step>
+
+              <Step n={4} last done={health === "ok"} title="Test it once" visual={<NotificationMock />}>
+                <p>
+                  Tap <b className="text-foreground">▶</b> once by hand and allow network access, or iOS stops it with
+                  "interrupted". Optional: add <b className="text-foreground">Get Dictionary Value</b> <code>message</code> →{" "}
+                  <b className="text-foreground">Show Notification</b> to see each payment as it's filed.
+                </p>
+              </Step>
+            </Steps>
+    </SetupPanel>
   );
 }
 
@@ -133,23 +260,23 @@ function MerchantRulesCard() {
   const { data: rules = [], isLoading } = useMerchantRules();
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-sm font-medium">Merchant rules</CardTitle>
-        <p className="text-xs text-muted-foreground">
-          Learned from your confirmations. A merchant is auto-filed after {AUTO_CONFIRM_AFTER} confirms of the same category.
-        </p>
-      </CardHeader>
-      <CardContent>
+    <SettingsGroup>
+      <div className="space-y-3 p-4 sm:p-5">
+        <div>
+          <p className="text-sm font-semibold">Merchant rules</p>
+          <p className="text-xs text-muted-foreground">
+            Learned from your confirmations. A merchant is auto-filed after {AUTO_CONFIRM_AFTER} confirms of the same category.
+          </p>
+        </div>
         {isLoading ? null : rules.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No rules yet. Confirm a few SMS payments and they'll appear here.</p>
+          <p className="text-sm text-muted-foreground">No rules yet. Confirm a few payments and they'll appear here.</p>
         ) : (
           <div className="divide-y divide-border/50 rounded-2xl border border-border/60">
             {rules.map((r) => <RuleRow key={r.id} rule={r} />)}
           </div>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </SettingsGroup>
   );
 }
 

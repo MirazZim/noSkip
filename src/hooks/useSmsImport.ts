@@ -141,14 +141,16 @@ export function useReviewSms() {
   });
 }
 
-export function useLastSms() {
+/** The newest message that reached NoSkip by one channel: the phone's SMS, or the Gmail script's emails. */
+export function useLastSms(source: "sms" | "email") {
   const { user } = useAuth();
   return useQuery({
-    queryKey: ["sms-messages", user?.id, "last"],
+    queryKey: ["sms-messages", user?.id, "last", source],
     queryFn: async () => {
       const { data, error } = await db
         .from("sms_messages")
         .select("created_at, merchant, amount, currency, status")
+        .eq("source", source)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -156,6 +158,54 @@ export function useLastSms() {
       return data as Pick<SmsMessage, "created_at" | "merchant" | "amount" | "currency" | "status"> | null;
     },
     enabled: !!user,
+  });
+}
+
+// ─── Import keys (per user, per channel; see create_ingest_key) ──────────────
+
+export type IngestChannel = "gmail" | "shortcut";
+
+export interface IngestKey {
+  id: string;
+  channel: IngestChannel;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export function useIngestKeys() {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["ingest-keys", user?.id],
+    queryFn: async () => {
+      const { data, error } = await db.from("ingest_keys").select("id, channel, created_at, last_used_at");
+      if (error) throw error;
+      return (data ?? []) as IngestKey[];
+    },
+    enabled: !!user,
+  });
+}
+
+/** Makes a new key for the channel (the old one stops working) and returns it. It's never readable again. */
+export function useCreateIngestKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (channel: IngestChannel) => {
+      const { data, error } = await db.rpc("create_ingest_key", { p_channel: channel });
+      if (error) throw error;
+      return data as string;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["ingest-keys"] }),
+  });
+}
+
+export function useDeleteIngestKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await db.from("ingest_keys").delete().eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["ingest-keys"] }),
   });
 }
 

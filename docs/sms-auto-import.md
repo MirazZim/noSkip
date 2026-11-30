@@ -107,29 +107,32 @@ Supabase secret `SMS_INGEST_SECRET`. Never put it in `.env`, the repo or a scree
 
 The Shortcut only works if the phone is online when the SMS arrives; offline, that SMS is
 never forwarded. Bank alert **emails** wait in Gmail instead, and City Bank's email names the
-shop, the card and the exact time. So a small Google Apps Script in my own Gmail reads them
-every 5 minutes, on Google's servers, and sends them to the same `ingest-sms` function.
+shop, the card and the exact time. So a small Google Apps Script in the user's own Gmail
+checks every minute, on Google's servers, and sends them to the same `ingest-sms` function.
 
-**One-time setup (5 minutes, on a computer):**
+**Setup (any user, from the app):** Settings → SMS import → **Gmail Auto-Import**.
+1. **Copy setup script.** This calls `create_ingest_key('gmail')`, which makes a per-user key
+   (only its SHA-256 hash is stored in `ingest_keys`). The app copies
+   [`docs/gmail-import.gs`](gmail-import.gs) with the endpoint URL and that key filled in.
+2. **Open Google Apps Script** (script.google.com/create), paste over the sample, and save.
+3. Press **▶ Run**. `install` is the first function, so it is the default. Allow access via
+   **Advanced** → **Go to … (unsafe)** → **Allow**.
 
-1. Go to [script.google.com](https://script.google.com) signed in with the Gmail that gets
-   the bank alerts → **New project** → name it `NoSkip Gmail import`.
-2. Delete the sample code, paste all of [`docs/gmail-import.gs`](gmail-import.gs), and save.
-3. ⚙ **Project Settings** → **Script properties** → add two:
-   - `NOSKIP_URL` = `https://<project-ref>.supabase.co/functions/v1/ingest-sms`
-     (the same URL as the Shortcut)
-   - `NOSKIP_KEY` = the key from `noskip-sms-key.txt` (the same one as the Shortcut header)
-4. Back in the editor, choose the `install` function in the toolbar → **Run**.
-5. Google asks for permission → pick the account → **Advanced** → **Go to NoSkip Gmail import
-   (unsafe)** → **Allow**. ("Unsafe" only means Google hasn't reviewed my own script.) It
-   needs to read Gmail, add a label, and call NoSkip.
-6. Check **Executions** (left sidebar): the first run lists each alert it sent. Imported
-   threads get a **NoSkip** label in Gmail.
+Copying the script again makes a new key, and the old copy stops working (401, so it keeps
+retrying harmlessly). **Turn off** deletes the key. The script itself keeps running until
+`uninstall` is run or the project is deleted.
+
+**Manual setup (owner):** the placeholders can stay. Set `NOSKIP_URL` and `NOSKIP_KEY`
+(`SMS_INGEST_SECRET`) under ⚙ Project Settings → Script properties instead.
+
+**Keys:** `x-noskip-key` accepts either `SMS_INGEST_SECRET`, which maps to `SMS_INGEST_USER_ID`,
+or a per-user `nsk_…` key from `ingest_keys`. Each use updates that key's `last_used_at`.
 
 **What it does:**
 
-- Every 5 minutes it looks at the last 3 days of alerts from the senders in `SENDERS`, and
-  sends each message it hasn't sent before. It remembers the last 500 message IDs.
+- Every minute it runs one Gmail search, `from:(SENDERS) after:<last check − 15 min>`. Usually
+  that finds nothing. It sends each message it hasn't sent before, and it remembers the last
+  500 message IDs. The first run looks back 3 days.
 - If NoSkip is down or the key is wrong, it doesn't mark the message as sent, so the next run
   tries again. Re-sending is safe: NoSkip answers "duplicate".
 - **SMS and email of the same payment don't make two expenses.** Same amount, same day
