@@ -1,7 +1,6 @@
 import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import {
-  format, startOfMonth, endOfMonth, addMonths, subMonths,
-  setDate, isBefore, isAfter, parseISO,
+  format, startOfMonth, isBefore, isAfter, parseISO,
 } from "date-fns";
 import { AppLayout } from "@/components/AppLayout";
 import { MonthPicker } from "@/components/expenses/MonthPicker";
@@ -37,7 +36,7 @@ import { usePointerLight } from "@/components/glass/usePointerLight";
 import { CycleHero } from "@/components/expenses/CycleHero";
 import { SmsInboxButton } from "@/components/expenses/SmsInboxButton";
 import { cn } from "@/lib/utils";
-import { loadCycleConfig, CYCLE_CHANGE_EVENT } from "@/components/expenses/BudgetManager";
+import { getCycleRangeForOffset, formatCycleLabel, useCycleConfig } from "@/hooks/useBudgetCycle";
 import { SavingsTracker } from "@/components/expenses/SavingsTracker";
 import { useSavings } from "@/hooks/useSavings";
 import { useCurrency } from "@/hooks/useCurrency";
@@ -59,29 +58,6 @@ const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: "loans", label: "Loans", icon: HandCoins },
 ];
 
-type CycleType = "calendar" | "payday";
-interface CycleConfig { type: CycleType; payday: number }
-interface CycleRange { start: Date; end: Date }
-
-function getCycleRangeForOffset(config: CycleConfig, offset: number): CycleRange {
-  if (config.type === "calendar") {
-    const ref = addMonths(new Date(), offset);
-    return { start: startOfMonth(ref), end: endOfMonth(ref) };
-  }
-  const day = config.payday;
-  const today = new Date();
-  let currentStart: Date;
-  if (today.getDate() >= day) {
-    currentStart = setDate(new Date(today.getFullYear(), today.getMonth(), day), day);
-  } else {
-    const prev = subMonths(today, 1);
-    currentStart = setDate(new Date(prev.getFullYear(), prev.getMonth(), day), day);
-  }
-  const targetStart = addMonths(currentStart, offset);
-  const targetEnd = new Date(addMonths(targetStart, 1).getTime() - 86_400_000);
-  return { start: targetStart, end: targetEnd };
-}
-
 export default function Expenses() {
   const [month, setMonth] = useState(new Date());
   const [activeTab, setActiveTab] = useState<Tab>("transactions");
@@ -95,18 +71,8 @@ export default function Expenses() {
   const [budgetDialogOpen, setBudgetDialogOpen] = useState(false);
   const [savingsModalOpen, setSavingsModalOpen] = useState(false);
   const [cycleOffset, setCycleOffset] = useState(0);
-  const [cycleConfig, setCycleConfig] = useState<CycleConfig>(loadCycleConfig);
-  // add this line alongside your other hooks, near the top of the Expenses() function
+  const cycleConfig = useCycleConfig();
   const { formatAmount } = useCurrency();
-
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const detail = (e as CustomEvent<CycleConfig>).detail;
-      setCycleConfig(detail ?? loadCycleConfig());
-    };
-    window.addEventListener(CYCLE_CHANGE_EVENT, handler);
-    return () => window.removeEventListener(CYCLE_CHANGE_EVENT, handler);
-  }, []);
 
   useEffect(() => { setCycleOffset(0); }, [cycleConfig.type]);
 
@@ -178,10 +144,7 @@ export default function Expenses() {
   const txIncomes = allIncomes.filter(i => i.date === txDate);
   const [txType, setTxType] = useState<"expenses" | "income">("expenses");
 
-  const cycleLabel =
-    cycleConfig.type === "payday"
-      ? `${format(cycleRange.start, "MMM d")} – ${format(cycleRange.end, "MMM d, yyyy")}`
-      : format(cycleRange.start, "MMMM yyyy");
+  const cycleLabel = formatCycleLabel(cycleConfig, cycleRange);
 
   // Total spend this cycle for header context
   const cycleTotal = cycleExpenses.reduce((s, e) => s + e.amount, 0);
@@ -524,7 +487,7 @@ export default function Expenses() {
               <BudgetManager part="bars" budgets={allBudgets} expenses={cycleExpenses} month={month} />
             )}
 
-            <ExpenseCharts expenses={cycleExpenses} month={cycleMonth1} />
+            <ExpenseCharts expenses={cycleExpenses} start={cycleRange.start} end={cycleRange.end} label={cycleLabel} />
           </div>
         )}
 

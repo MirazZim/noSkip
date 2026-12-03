@@ -7,6 +7,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useHabits, useHabitCompletions, calculateStreak, longestStreak } from "@/hooks/useHabits";
 import { useBudgets, useExpenses, usePrevMonthExpenses } from "@/hooks/useExpenses";
 import { useHabitReminders } from "@/hooks/useHabitReminders";
+import { formatCycleLabel, getCycleRangeForOffset, useCycleConfig, useCycleExpenses } from "@/hooks/useBudgetCycle";
 import { DashboardExpenseCharts } from "@/components/dashboard/DashboardExpenseCharts";
 import { WeeklyCompletionWidget } from "@/components/dashboard/WeeklyCompletionWidget";
 import { LifeScoreCard } from "@/components/dashboard/TodayCards";
@@ -35,6 +36,12 @@ export default function Dashboard() {
   const { data: budgets } = useBudgets(today);
   useHabitReminders(habits, completions);
 
+  // The current budget cycle, as the Expenses overview shows it
+  const cycleConfig = useCycleConfig();
+  const cycleRange = useMemo(() => getCycleRangeForOffset(cycleConfig, 0), [cycleConfig]);
+  const cycleExpenses = useCycleExpenses(cycleRange);
+  const cycleLabel = formatCycleLabel(cycleConfig, cycleRange, false);
+
   // ── Derived ───────────────────────────────────────────────────────────────
   const activeHabits = useMemo(() => habits?.filter(h => h.is_active) ?? [], [habits]);
 
@@ -60,6 +67,8 @@ export default function Dashboard() {
     for (const e of [...(prevExpenses ?? []), ...(expenses ?? [])]) m.set(e.date, (m.get(e.date) ?? 0) + e.amount);
     return m;
   }, [expenses, prevExpenses]);
+  // Last month and this one, so a week that starts in last month shows its first days
+  const weekExpenses = useMemo(() => [...(prevExpenses ?? []), ...(expenses ?? [])], [expenses, prevExpenses]);
   const todayTotal = dayTotals.get(todayStr) ?? 0;
   const yesterTotal = dayTotals.get(yesterStr) ?? 0;
 
@@ -208,7 +217,16 @@ export default function Dashboard() {
           />
 
           {/* ── Row 3: expense charts (two medium) ───────────────────────── */}
-          {expenses && <DashboardExpenseCharts expenses={expenses} month={today} delay={160} />}
+          {expenses && (
+            <DashboardExpenseCharts
+              expenses={weekExpenses}
+              cycleExpenses={cycleExpenses ?? []}
+              cycleStart={cycleRange.start}
+              cycleEnd={cycleRange.end}
+              cycleLabel={cycleLabel}
+              delay={160}
+            />
+          )}
         </div>
 
         <AIAnalystDialog open={analystOpen} onOpenChange={setAnalystOpen} onGeneratingChange={setAnalystThinking} />

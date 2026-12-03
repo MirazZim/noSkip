@@ -4,24 +4,28 @@ import {
   Tooltip, ResponsiveContainer, CartesianGrid,
 } from "recharts";
 import {
-  eachDayOfInterval, startOfMonth, endOfMonth,
-  format, isBefore,
+  eachDayOfInterval, startOfDay, format, isBefore,
 } from "date-fns";
 import { Expense } from "@/hooks/useExpenses";
 import { useCurrency } from "@/hooks/useCurrency";
 import { CategoryBreakdownCard } from "@/components/expenses/CategoryBreakdownCard";
 
 interface Props {
+  /** Expenses already filtered to the budget cycle. */
   expenses: Expense[];
-  month: Date;
+  /** The budget cycle's first and last day. */
+  start: Date;
+  end: Date;
+  /** The cycle as the navigator names it, e.g. "Nov 25 – Dec 24, 2026". */
+  label: string;
 }
 
 /* ─── Custom bar tooltip ─────────────────────────────────────────────── */
-function DailyTooltip({ active, payload, label, formatAmount }: any) {
+function DailyTooltip({ active, payload, formatAmount }: any) {
   if (!active || !payload?.length) return null;
   return (
     <div className="rounded-xl border border-border/60 bg-card/95 backdrop-blur-sm px-3 py-2 shadow-xl">
-      <p className="text-[10px] text-muted-foreground uppercase tracking-widest mb-0.5">Day {label}</p>
+      <p className="text-[10px] text-muted-foreground uppercase tracking-widest mb-0.5">{payload[0].payload.full}</p>
       <p className="text-sm font-black text-foreground tabular-nums">{formatAmount(payload[0].value)}</p>
     </div>
   );
@@ -40,20 +44,22 @@ function RoundedBar(props: any) {
   );
 }
 
-export function ExpenseCharts({ expenses, month }: Props) {
+export function ExpenseCharts({ expenses, start, end, label }: Props) {
   const { formatAmount } = useCurrency();
 
+  // One bar per day of the cycle, up to today for the current cycle.
   const dailyData = useMemo(() => {
-    const start = startOfMonth(month);
-    const end = isBefore(endOfMonth(month), new Date()) ? endOfMonth(month) : new Date();
-    const days = eachDayOfInterval({ start, end });
+    const today = startOfDay(new Date());
+    const last = isBefore(end, today) ? end : today;
+    if (isBefore(last, start)) return [];
+    const days = eachDayOfInterval({ start: startOfDay(start), end: last });
     const dayTotals: Record<string, number> = {};
     expenses.forEach((e) => { dayTotals[e.date] = (dayTotals[e.date] || 0) + e.amount; });
-    return days.map((d) => ({
-      day: format(d, "d"),
-      amount: dayTotals[format(d, "yyyy-MM-dd")] || 0,
-    }));
-  }, [expenses, month]);
+    return days.map((d) => {
+      const key = format(d, "yyyy-MM-dd");
+      return { key, day: format(d, "d"), full: format(d, "EEE, MMM d"), amount: dayTotals[key] || 0 };
+    });
+  }, [expenses, start, end]);
 
   const total = expenses.reduce((s, e) => s + e.amount, 0);
 
@@ -71,7 +77,7 @@ export function ExpenseCharts({ expenses, month }: Props) {
             <p className="text-base font-black tracking-tight leading-tight">Daily Spending</p>
           </div>
           <div className="text-right">
-            <p className="text-[10px] text-muted-foreground uppercase tracking-widest">{format(month, "MMM yyyy")}</p>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-widest">{label}</p>
             <p className="text-sm font-bold text-foreground">{formatAmount(total)}</p>
           </div>
         </div>
@@ -88,7 +94,8 @@ export function ExpenseCharts({ expenses, month }: Props) {
                 </defs>
                 <CartesianGrid vertical={false} stroke="hsl(var(--border))" strokeOpacity={0.4} strokeDasharray="3 3" />
                 <XAxis
-                  dataKey="day"
+                  dataKey="key"
+                  tickFormatter={(k: string) => String(Number(k.slice(8)))}
                   axisLine={false}
                   tickLine={false}
                   tick={{ fontSize: 9, fill: "hsl(var(--muted-foreground))", fontWeight: 600 }}

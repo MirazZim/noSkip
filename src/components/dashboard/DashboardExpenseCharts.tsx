@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { addDays, format, isAfter, isSameDay, parseISO, startOfDay, startOfWeek } from "date-fns";
-import { PieChart, Pie, Cell, ResponsiveContainer, Sector } from "recharts";
-import { CalendarRange, ChevronRight, PieChart as PieChartIcon, Sprout } from "lucide-react";
+import {
+  addDays, differenceInCalendarDays, eachDayOfInterval, format, isAfter, isBefore, isSameDay, parseISO, startOfDay, startOfWeek,
+} from "date-fns";
+import { PieChart, Pie, Cell, ResponsiveContainer, Sector, BarChart, Bar, XAxis, YAxis, Tooltip, ReferenceLine } from "recharts";
+import { BarChart3, CalendarRange, ChevronRight, PieChart as PieChartIcon, Sprout } from "lucide-react";
+import { useCardFlip } from "@/components/dashboard/useCardFlip";
 import { Expense, getCategoryColor, getParentLabel, getSubCategoryEmoji, getSubCategoryLabel } from "@/hooks/useExpenses";
 import { useCurrency } from "@/hooks/useCurrency";
 import { cn } from "@/lib/utils";
@@ -10,17 +13,22 @@ import { SectionHeader, Widget } from "@/components/dashboard/Widget";
 import { CategoryBreakdownDialog } from "@/components/expenses/CategoryBreakdownCard";
 
 interface Props {
+  /** Last month's and this month's expenses (for the week strip). */
   expenses: Expense[];
-  month: Date;
+  /** The current budget cycle's expenses, as the Expenses overview uses. */
+  cycleExpenses: Expense[];
+  cycleStart: Date;
+  cycleEnd: Date;
+  cycleLabel: string;
   delay?: number;
 }
 
 // Two medium widgets; the parent grid decides where they sit.
-export function DashboardExpenseCharts({ expenses, month, delay = 0 }: Props) {
+export function DashboardExpenseCharts({ expenses, cycleExpenses, cycleStart, cycleEnd, cycleLabel, delay = 0 }: Props) {
   return (
     <>
-      <ThisWeekCard expenses={expenses} delay={delay} />
-      <CategoryCard expenses={expenses} month={month} delay={delay + 50} />
+      <ThisWeekCard expenses={expenses} cycle={{ cycleExpenses, cycleStart, cycleEnd, cycleLabel }} delay={delay} />
+      <CategoryCard expenses={cycleExpenses} cycleStart={cycleStart} cycleLabel={cycleLabel} delay={delay + 50} />
     </>
   );
 }
@@ -54,7 +62,7 @@ function PopSlice({ cx, cy, innerRadius, outerRadius, startAngle, endAngle, fill
   );
 }
 
-function CategoryCard({ expenses, month, delay }: { expenses: Expense[]; month: Date; delay: number }) {
+function CategoryCard({ expenses, cycleStart, cycleLabel, delay }: { expenses: Expense[]; cycleStart: Date; cycleLabel: string; delay: number }) {
   const { formatAmount } = useCurrency();
   const [sel, setSel] = useState<number | null>(null);
   const [open, setOpen] = useState(false);
@@ -113,14 +121,14 @@ function CategoryCard({ expenses, month, delay }: { expenses: Expense[]; month: 
   const top = slices[0];
   const toggle = (i: number) => setSel((s) => (s === i ? null : i));
   const top3 = pctOf(slices.filter((s) => !s.isOther).slice(0, 3).reduce((s, c) => s + c.value, 0));
-  const perDay = total / Math.max(1, new Date().getDate());
+  const perDay = total / Math.max(1, differenceInCalendarDays(new Date(), cycleStart) + 1);
 
   return (
     <Widget className="col-span-2" delay={delay}>
       <SectionHeader
         icon={<PieChartIcon />}
         title="By Category"
-        subtitle={format(month, "MMMM")}
+        subtitle={cycleLabel}
         right={
           categoryData.length > 0 && (
             <button
@@ -137,7 +145,7 @@ function CategoryCard({ expenses, month, delay }: { expenses: Expense[]; month: 
       {categoryData.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-1 py-10 text-center">
           <span className="text-2xl">🧾</span>
-          <p className="text-[13px] text-muted-foreground">No spending yet this month.</p>
+          <p className="text-[13px] text-muted-foreground">No spending yet this cycle.</p>
         </div>
       ) : (
         <>
@@ -275,10 +283,33 @@ function CategoryCard({ expenses, month, delay }: { expenses: Expense[]; month: 
   );
 }
 
-// ─── THIS WEEK: liquid tubes you can scrub ────────────────────────────────────
+// ─── THIS WEEK ⇄ DAILY SPENDING ───────────────────────────────────────────────
+// Tap the card to turn it over: the week's tubes on the front, every day of the
+// budget cycle as a bar chart on the back.
+function ThisWeekCard({ expenses, cycle, delay }: { expenses: Expense[]; cycle: CycleProps; delay: number }) {
+  const { back, flipping, flip, turnRef } = useCardFlip();
+  return (
+    <div className="col-span-2" style={{ perspective: 1200 }}>
+      <div ref={turnRef} className="h-full" style={flipping ? { willChange: "transform" } : undefined}>
+        {/* A live backdrop blur would be recomputed every frame of the turn: swap it for a solid card meanwhile. */}
+        <Widget className={cn("h-full", flipping && "bg-card backdrop-blur-none")} delay={delay} onClick={() => void flip()}>
+          {back ? <DailyFace {...cycle} /> : <WeekFace expenses={expenses} />}
+        </Widget>
+      </div>
+    </div>
+  );
+}
+
+// Keep taps and keys on an interactive part of a face from turning the card.
+const keepOnFace = {
+  onClick: (e: React.MouseEvent) => e.stopPropagation(),
+  onKeyDown: (e: React.KeyboardEvent) => e.stopPropagation(),
+};
+
+// ─── Front: liquid tubes you can scrub ────────────────────────────────────────
 // Each day is a glass tube that fills with that day's spend. Hover / tap a
 // tube and the headline switches to that day; let go and it shows the week.
-function ThisWeekCard({ expenses, delay }: { expenses: Expense[]; delay: number }) {
+function WeekFace({ expenses }: { expenses: Expense[] }) {
   const { formatAmount } = useCurrency();
   const [sel, setSel] = useState<number | null>(null);
   const [grown, setGrown] = useState(false);
@@ -289,8 +320,8 @@ function ThisWeekCard({ expenses, delay }: { expenses: Expense[]; delay: number 
     return () => cancelAnimationFrame(id);
   }, []);
 
-  // Mon–Sun of the current week. Days before the 1st of the month read as 0,
-  // since the dashboard only loads the current month.
+  // Mon–Sun of the current week. `expenses` spans last month and this one, so
+  // a week that starts before the 1st still has its first days.
   const week = useMemo(() => {
     const today = new Date();
     const start = startOfWeek(today, { weekStartsOn: 1 });
@@ -324,7 +355,7 @@ function ThisWeekCard({ expenses, delay }: { expenses: Expense[]; delay: number 
   const selected = sel !== null ? week[sel] : null;
 
   return (
-    <Widget className="col-span-2" delay={delay}>
+    <>
       <SectionHeader
         icon={<CalendarRange />}
         title="This Week"
@@ -353,7 +384,7 @@ function ThisWeekCard({ expenses, delay }: { expenses: Expense[]; delay: number 
       </div>
 
       {/* Tubes */}
-      <div className="relative mt-4 flex h-[120px] gap-2 sm:gap-3" onMouseLeave={() => setSel(null)}>
+      <div className="relative mt-4 flex h-[120px] gap-2 sm:gap-3" onMouseLeave={() => setSel(null)} {...keepOnFace}>
         {avg > 0 && (
           <div
             className="pointer-events-none absolute inset-x-0 z-10 border-t border-dashed border-foreground/25"
@@ -438,7 +469,110 @@ function ThisWeekCard({ expenses, delay }: { expenses: Expense[]; delay: number 
         <Stat label="No-spend" value={`${noSpendDays} day${noSpendDays === 1 ? "" : "s"}`} icon={<Sprout className="h-3 w-3" style={{ color: MAC.green }} />} />
         <Stat label="Today" value={formatAmount(todayAmount)} />
       </div>
-    </Widget>
+    </>
+  );
+}
+
+// ─── Back: every day of the budget cycle ──────────────────────────────────────
+// One bar per day from the cycle's start to today; today is lit, the dashed
+// line is the daily average. Tap a bar to read it; tap anywhere else to turn back.
+interface CycleProps { cycleExpenses: Expense[]; cycleStart: Date; cycleEnd: Date; cycleLabel: string }
+
+function DailyFace({ cycleExpenses, cycleStart, cycleEnd, cycleLabel }: CycleProps) {
+  const { formatAmount } = useCurrency();
+  const todayKey = format(new Date(), "yyyy-MM-dd");
+
+  const days = useMemo(() => {
+    const today = startOfDay(new Date());
+    const last = isBefore(cycleEnd, today) ? cycleEnd : today;
+    if (isBefore(last, startOfDay(cycleStart))) return [];
+    const totals: Record<string, number> = {};
+    cycleExpenses.forEach((e) => { totals[e.date] = (totals[e.date] || 0) + e.amount; });
+    return eachDayOfInterval({ start: startOfDay(cycleStart), end: last }).map((d) => {
+      const key = format(d, "yyyy-MM-dd");
+      return { key, full: format(d, "EEE, MMM d"), short: format(d, "MMM d"), amount: totals[key] || 0 };
+    });
+  }, [cycleExpenses, cycleStart, cycleEnd]);
+
+  const total = days.reduce((s, d) => s + d.amount, 0);
+  const avg = days.length ? total / days.length : 0;
+  const peak = days.reduce<(typeof days)[number] | null>((p, d) => (d.amount > 0 && (!p || d.amount > p.amount) ? d : p), null);
+  const noSpend = days.filter((d) => d.amount === 0 && d.key !== todayKey).length;
+
+  return (
+    <>
+      <SectionHeader
+        icon={<BarChart3 />}
+        title="Daily Spending"
+        subtitle={cycleLabel}
+        right={
+          <div className="text-right">
+            <p className="text-[10px] text-muted-foreground">This cycle</p>
+            <p className="text-[13px] font-semibold tabular-nums">{formatAmount(total)}</p>
+          </div>
+        }
+      />
+
+      {total > 0 ? (
+        <div className="mt-2 min-h-[176px] flex-1" {...keepOnFace}>
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={days} barCategoryGap="25%" margin={{ top: 8, right: 0, bottom: 0, left: 0 }}>
+              <defs>
+                <linearGradient id="dashDailyBar" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="hsl(var(--primary))" stopOpacity={0.75} />
+                  <stop offset="100%" stopColor="hsl(var(--primary))" stopOpacity={0.25} />
+                </linearGradient>
+              </defs>
+              <XAxis
+                dataKey="key"
+                axisLine={false}
+                tickLine={false}
+                tickFormatter={(k: string) => String(Number(k.slice(8)))}
+                tick={{ fontSize: 9, fill: "hsl(var(--muted-foreground))", fontWeight: 600 }}
+                interval="preserveStartEnd"
+                minTickGap={6}
+              />
+              <YAxis hide />
+              {avg > 0 && (
+                <ReferenceLine y={avg} stroke="hsl(var(--foreground))" strokeOpacity={0.25} strokeDasharray="3 3" />
+              )}
+              <Tooltip
+                cursor={{ fill: "hsl(var(--foreground))", fillOpacity: 0.05, radius: 6 }}
+                content={({ active, payload }) => {
+                  const d = active && payload?.[0]?.payload as (typeof days)[number] | undefined;
+                  if (!d) return null;
+                  return (
+                    <div className="rounded-xl border border-border/60 bg-card/95 px-3 py-2 shadow-xl backdrop-blur-sm">
+                      <p className="text-[10px] font-medium text-muted-foreground">{d.full}{d.key === todayKey ? " · today" : ""}</p>
+                      <p className="text-[13px] font-semibold tabular-nums">{d.amount > 0 ? formatAmount(d.amount) : "No spend 🌱"}</p>
+                    </div>
+                  );
+                }}
+              />
+              <Bar dataKey="amount" radius={[4, 4, 0, 0]} minPointSize={2}>
+                {days.map((d) => (
+                  <Cell
+                    key={d.key}
+                    fill={d.key === todayKey ? "hsl(var(--primary))" : d.amount > 0 ? "url(#dashDailyBar)" : "hsl(var(--foreground) / 0.08)"}
+                  />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      ) : (
+        <div className="flex min-h-[176px] flex-1 flex-col items-center justify-center gap-1 text-center">
+          <span className="text-2xl">🌱</span>
+          <p className="text-[13px] text-muted-foreground">No spending yet this cycle.</p>
+        </div>
+      )}
+
+      <div className="mt-3 grid grid-cols-3 divide-x divide-border/50 rounded-2xl bg-foreground/[0.03] py-2 text-center">
+        <Stat label="Avg / day" value={formatAmount(Math.round(avg))} />
+        <Stat label="Peak" value={peak ? `${peak.short} · ${formatAmount(peak.amount)}` : "—"} />
+        <Stat label="No-spend" value={`${noSpend} day${noSpend === 1 ? "" : "s"}`} icon={<Sprout className="h-3 w-3" style={{ color: MAC.green }} />} />
+      </div>
+    </>
   );
 }
 

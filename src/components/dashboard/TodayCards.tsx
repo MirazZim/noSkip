@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { flushSync } from "react-dom";
 import { Widget } from "@/components/dashboard/Widget";
+import { useCardFlip } from "@/components/dashboard/useCardFlip";
 import { PomodoroFace, PomodoroHint } from "@/components/dashboard/pomodoro/PomodoroFace";
 import { MAC, PRIMARY } from "@/lib/macColors";
 import { cn } from "@/lib/utils";
@@ -50,8 +50,6 @@ function useGrown(instant = false) {
   return grown;
 }
 
-const FLIP_MS = 200;   // each half of the turn
-
 /** The Life Score card; tapping it turns it over to the Pomodoro timer and back. */
 export function LifeScoreCard({ score, history, delay = 0 }: {
   score: LifeScore;      // today
@@ -60,44 +58,8 @@ export function LifeScoreCard({ score, history, delay = 0 }: {
 }) {
   const { state, ringing } = usePomodoro();
   // A running or ringing timer opens on the Pomodoro side.
-  const [face, setFace] = useState<"score" | "pomodoro">(() => (isRunning(state) || ringing ? "pomodoro" : "score"));
-  const [flipping, setFlipping] = useState(false);
-  const [flipped, setFlipped] = useState(false);   // after the first turn, faces appear without their intro animation
-  const turnRef = useRef<HTMLDivElement>(null);
-  const turning = useRef(false);
-
-  // Turn edge-on, swap faces, then come in from the other side. (Turning one
-  // element avoids backface-visibility, which breaks with backdrop blur.)
-  // The rotation runs on the compositor (Web Animations), so it stays smooth
-  // while React swaps the faces; heavy work on the new face waits until the
-  // turn is over (see `flipping`).
-  const flip = async () => {
-    if (turning.current) return;
-    const other = face === "score" ? "pomodoro" : "score";
-    const el = turnRef.current;
-    if (!el?.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-      setFlipped(true);
-      setFace(other);
-      return;
-    }
-    turning.current = true;
-    setFlipping(true);
-    try {
-      const out = el.animate([{ transform: "rotateY(0deg)" }, { transform: "rotateY(90deg)" }],
-        { duration: FLIP_MS, easing: "cubic-bezier(0.55, 0, 1, 0.45)", fill: "forwards" });
-      await out.finished;
-      flushSync(() => { setFlipped(true); setFace(other); });
-      const back = el.animate([{ transform: "rotateY(-90deg)" }, { transform: "rotateY(0deg)" }],
-        { duration: FLIP_MS, easing: "cubic-bezier(0, 0.55, 0.45, 1)" });
-      out.cancel();
-      await back.finished;
-    } catch {
-      /* cancelled: the card unmounted mid-turn */
-    } finally {
-      turning.current = false;
-      setFlipping(false);
-    }
-  };
+  const { back, flipping, flipped, flip, turnRef } = useCardFlip(isRunning(state) || !!ringing);
+  const face = back ? "pomodoro" : "score";
 
   // When the alarm goes off, turn to the timer so the stop button and the rest idea are right there.
   const flipRef = useRef(flip);
