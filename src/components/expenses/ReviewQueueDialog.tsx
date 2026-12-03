@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { format, isToday, isYesterday, parseISO } from "date-fns";
-import { CalendarDays, Check, ChevronLeft, ClipboardPaste, Hand, HandCoins, Loader2, MessageSquareText, PartyPopper, Pencil, Trash2, Undo2, X } from "lucide-react";
+import { CalendarDays, Check, ChevronLeft, ClipboardPaste, Hand, HandCoins, Loader2, MessageSquareText, Pencil, Trash2, Undo2, X } from "lucide-react";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -230,8 +230,9 @@ export function ReviewQueueDialog({ open, onOpenChange }: Props) {
         className="sm:max-w-md overflow-visible rounded-[28px] border-foreground/10 bg-background/70 backdrop-blur-2xl backdrop-saturate-150"
         style={{ boxShadow: `0 30px 80px -20px rgba(0,0,0,0.5), ${GLASS_EDGE}` }}
       >
-        {/* iOS sheet header: large title, a one-line subtitle, a round close button */}
-        <DialogHeader className="flex-row items-start gap-3 space-y-0 text-left" style={{ fontFamily: IOS_FONT }}>
+        {/* iOS sheet header: large title, a one-line subtitle, a round close button.
+            When the queue is empty the title moves into the hero below. */}
+        <DialogHeader className={cn("flex-row items-start gap-3 space-y-0 text-left", !items.length && "sr-only")} style={{ fontFamily: IOS_FONT }}>
           <div className="min-w-0 flex-1">
             <DialogTitle className="text-[26px] font-bold leading-tight tracking-[-0.03em]">
               {items.length ? "Confirm payments" : "All caught up"}
@@ -252,12 +253,12 @@ export function ReviewQueueDialog({ open, onOpenChange }: Props) {
               )}
             </DialogDescription>
           </div>
-          <DialogClose
+          {items.length > 0 && <DialogClose
             className="mt-1 flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-foreground/[0.09] text-muted-foreground transition-colors hover:bg-foreground/[0.14] hover:text-foreground active:scale-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
             aria-label="Close"
           >
             <X className="h-4 w-4" strokeWidth={2.75} />
-          </DialogClose>
+          </DialogClose>}
         </DialogHeader>
 
         {items.length > 0 ? (
@@ -281,17 +282,10 @@ export function ReviewQueueDialog({ open, onOpenChange }: Props) {
             </div>
           </div>
         ) : (
-          <div className="flex flex-col items-center gap-2 py-6 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/10">
-              <PartyPopper className="h-6 w-6 text-emerald-500" />
-            </div>
-            <p className="text-sm text-muted-foreground max-w-[16rem]">
-              New card and wallet payments show up here as soon as your phone forwards the SMS.
-            </p>
-          </div>
+          <CaughtUp onClose={() => onOpenChange(false)} />
         )}
 
-        {removed && <UndoBar key={removed.at}removed={removed} onUndo={handleUndo} />}
+        {removed && <UndoBar key={removed.at} removed={removed} onUndo={handleUndo} />}
 
         {items.length > 0 && (
           <div className="flex items-center justify-between gap-2">
@@ -309,9 +303,96 @@ export function ReviewQueueDialog({ open, onOpenChange }: Props) {
           </div>
         )}
 
-        <PasteSms />
+        <PasteSms pill={!items.length} />
       </DialogContent>
     </Dialog>
+  );
+}
+
+// ─── Empty queue ──────────────────────────────────────────────────────────────
+// A glowing check over the same drifting glass light as the card stack, with
+// soft rings rippling out from it, the title, and a quiet "ready" status.
+
+function CaughtUp({ onClose }: { onClose: () => void }) {
+  return (
+    <div className="glass-scene relative isolate -mx-1 flex flex-col items-center px-2 pb-1 pt-3 text-center" style={{ fontFamily: IOS_FONT }}>
+      <GlassAmbient accent={EMERALD} />
+
+      <button
+        onClick={onClose}
+        aria-label="Close"
+        className="absolute right-0 top-0 flex h-[30px] w-[30px] items-center justify-center rounded-full bg-foreground/[0.09] text-muted-foreground backdrop-blur-xl transition-colors hover:bg-foreground/[0.14] hover:text-foreground active:scale-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+      >
+        <X className="h-4 w-4" strokeWidth={2.75} />
+      </button>
+
+      {/* The orb */}
+      <div className="relative mt-6 flex h-32 w-32 items-center justify-center" aria-hidden>
+        {[0, 1, 2].map((i) => (
+          <span
+            key={i}
+            className="caught-ring absolute inset-4 rounded-full border border-emerald-400/40"
+            style={{ animationDelay: `${i * 1.1}s` }}
+          />
+        ))}
+        <span className="absolute inset-3 rounded-full bg-emerald-500/25 blur-2xl" />
+        <span
+          className="caught-pop relative flex h-[84px] w-[84px] items-center justify-center rounded-full"
+          style={{
+            background: "radial-gradient(120% 120% at 30% 20%, #6ee7b7 0%, #10b981 45%, #047857 100%)",
+            boxShadow: "0 18px 40px -12px rgba(16,185,129,0.65), inset 0 1.5px 0 rgba(255,255,255,0.45), inset 0 -6px 14px rgba(4,120,87,0.45)",
+          }}
+        >
+          {/* specular highlight */}
+          <span className="absolute left-3 top-2 h-6 w-10 rounded-full bg-white/30 blur-[6px]" />
+          <svg viewBox="0 0 24 24" className="relative h-10 w-10 text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.25)]" fill="none">
+            <path
+              className="caught-check"
+              d="M5 12.5l4.5 4.5L19 7.5"
+              stroke="currentColor" strokeWidth={2.8} strokeLinecap="round" strokeLinejoin="round"
+            />
+          </svg>
+        </span>
+        {/* a few sparks */}
+        <span className="caught-spark absolute right-3 top-5 h-1.5 w-1.5 rounded-full bg-emerald-300" />
+        <span className="caught-spark absolute bottom-6 left-2 h-1 w-1 rounded-full bg-sky-300" style={{ animationDelay: "0.6s" }} />
+        <span className="caught-spark absolute left-6 top-2 h-1 w-1 rounded-full bg-violet-300" style={{ animationDelay: "1.2s" }} />
+      </div>
+
+      {/* Visual title; the dialog's own (screen-reader) title says the same */}
+      <h2 aria-hidden className="mt-5 text-[28px] font-bold leading-tight tracking-[-0.035em]">All caught up</h2>
+      <p aria-hidden className="mt-1 text-[15px] text-muted-foreground">Every imported payment is confirmed.</p>
+
+      {/* Status pill */}
+      <div className="mt-5 inline-flex items-center gap-2 rounded-full border border-foreground/10 bg-foreground/[0.05] py-1.5 pl-2.5 pr-3.5 text-[12px] font-medium backdrop-blur-xl" style={{ boxShadow: GLASS_EDGE }}>
+        <span className="relative flex h-2 w-2">
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+          <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+        </span>
+        Ready for the next SMS
+        <span className="text-muted-foreground">· bKash · Nagad · Cards</span>
+      </div>
+
+      <p className="mt-4 max-w-[17rem] text-[13px] leading-relaxed text-muted-foreground">
+        New payments land here the moment your phone forwards the SMS.
+      </p>
+
+      <style>{`
+        @keyframes caughtRing { 0% { transform: scale(1); opacity: 0.7; } 100% { transform: scale(1.75); opacity: 0; } }
+        @keyframes caughtPop { 0% { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.06); opacity: 1; } 100% { transform: scale(1); } }
+        @keyframes caughtDraw { to { stroke-dashoffset: 0; } }
+        @keyframes caughtSpark { 0%,100% { opacity: 0; transform: translateY(0) scale(0.6); } 50% { opacity: 1; transform: translateY(-6px) scale(1); } }
+        .caught-ring { animation: caughtRing 3.3s cubic-bezier(0.2,0.6,0.3,1) infinite; }
+        .caught-pop { animation: caughtPop 0.6s cubic-bezier(0.34,1.56,0.64,1) both; }
+        .caught-check { stroke-dasharray: 24; stroke-dashoffset: 24; animation: caughtDraw 0.45s 0.35s ease-out forwards; }
+        .caught-spark { animation: caughtSpark 2.4s ease-in-out infinite; }
+        @media (prefers-reduced-motion: reduce) {
+          .caught-ring, .caught-spark { animation: none; opacity: 0; }
+          .caught-pop { animation: none; }
+          .caught-check { animation: none; stroke-dashoffset: 0; }
+        }
+      `}</style>
+    </div>
   );
 }
 
@@ -1099,7 +1180,12 @@ function SmsReviewCard({
 
 // ─── Paste a missed SMS ───────────────────────────────────────────────────────
 
-export function PasteSms({ defaultOpen = false, bare = false }: { defaultOpen?: boolean; bare?: boolean }) {
+export function PasteSms({ defaultOpen = false, bare = false, pill = false }: {
+  defaultOpen?: boolean;
+  bare?: boolean;
+  /** Closed state as a glass pill button instead of a text link under a rule */
+  pill?: boolean;
+}) {
   const [open, setOpen] = useState(defaultOpen);
   const [text, setText] = useState("");
   const ingest = useIngestSms();
@@ -1116,6 +1202,18 @@ export function PasteSms({ defaultOpen = false, bare = false }: { defaultOpen?: 
       toast.error(err instanceof Error ? err.message : "Couldn't import that SMS");
     }
   };
+
+  if (!open && pill) {
+    return (
+      <button
+        onClick={() => setOpen(true)}
+        className="ios-press mx-auto flex h-11 items-center gap-2 rounded-full border border-foreground/10 bg-foreground/[0.06] px-5 text-[14px] font-medium text-foreground backdrop-blur-xl hover:bg-foreground/[0.1]"
+        style={{ boxShadow: GLASS_EDGE, fontFamily: IOS_FONT }}
+      >
+        <ClipboardPaste className="h-4 w-4 text-muted-foreground" /> Missed an SMS? Paste it
+      </button>
+    );
+  }
 
   if (!open) {
     return (
