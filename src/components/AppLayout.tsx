@@ -1,11 +1,12 @@
 import { ReactNode, useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { LogOut, Zap, LayoutDashboard, Wallet, Target, Compass, Settings } from "lucide-react";
+import { LogOut, LayoutDashboard, Wallet, Target, Compass, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { ReviewQueueLauncher } from "@/components/expenses/ReviewQueueLauncher";
 import { PomodoroAlarm } from "@/components/PomodoroAlarm";
+import { BrandLogo } from "@/components/BrandLogo";
 import { useRealtimeSync } from "@/hooks/useRealtimeSync";
 
 const navItems = [
@@ -132,8 +133,9 @@ export function AppLayout({ children, backdrop }: {
   };
 
   return (
-    // isolate: lets a backdrop sit at z -1 above this background, below everything else
-    <div className="isolate min-h-screen bg-background">
+    // isolate: lets a backdrop sit at z -1 below everything else. No background
+    // colour here: the body paints it, so the app-wide spiral (AppBackground) shows through.
+    <div className="isolate min-h-screen">
       {backdrop && (
         <div aria-hidden className="pointer-events-none fixed inset-0 -z-10">{backdrop}</div>
       )}
@@ -146,22 +148,14 @@ export function AppLayout({ children, backdrop }: {
         >
           <div className="flex items-center h-[50px] rounded-[15px] overflow-hidden bg-background/80 backdrop-blur-3xl shadow-[0_12px_48px_rgba(0,0,0,0.18)]">
 
-            {/* Left slot: logo (desktop only) */}
-            <div
-              className="hidden md:flex items-center h-full shrink-0"
-              style={{ borderRight: "1px solid hsl(var(--foreground)/0.06)" }}
-            >
+            {/* Logo: left slot on desktop, centered on mobile. One instance, so one WebGL canvas. */}
+            <div className="flex flex-1 md:flex-none items-center justify-center h-full md:border-r md:border-foreground/[0.06]">
               <button
                 onClick={() => navigate("/")}
-                className="flex items-center px-5 h-full hover:bg-foreground/[0.03] transition-colors"
+                aria-label="NoSkip, go to dashboard"
+                className="flex items-center h-full md:px-5 md:hover:bg-foreground/[0.03] transition-colors"
               >
-                <span className="flex items-center gap-1 font-display font-bold text-[16px] tracking-tight text-foreground">
-                  <Zap
-                    className="h-[16px] w-[16px] text-primary fill-primary"
-                    style={{ animation: "noskip-zap 2s ease-in-out infinite" }}
-                  />
-                  No<span className="text-primary">Skip</span>
-                </span>
+                <BrandLogo />
               </button>
             </div>
 
@@ -200,20 +194,6 @@ export function AppLayout({ children, backdrop }: {
                 />
               )}
             </nav>
-
-            {/* Mobile: logo centered */}
-            <div className="flex md:hidden flex-1 items-center justify-center h-full">
-              <button
-                onClick={() => navigate("/")}
-                className="flex items-center gap-1 font-display font-bold text-[16px] tracking-tight text-foreground"
-              >
-                <Zap
-                  className="h-[16px] w-[16px] text-primary fill-primary"
-                  style={{ animation: "noskip-zap 2s ease-in-out infinite" }}
-                />
-                No<span className="text-primary">Skip</span>
-              </button>
-            </div>
 
             {/* Right slot: logout (desktop only) */}
             <div

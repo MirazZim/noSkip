@@ -11,6 +11,7 @@ import { ThemeProvider } from "@/contexts/ThemeContext";
 import { AdminAuthProvider } from "@/contexts/AdminAuthContext";
 import { AdminProtectedRoute } from "@/components/AdminProtectedRoute";
 import { AppLoader } from "@/components/AppLoader";
+import { AppBackground } from "@/components/backgrounds/AppBackground";
 
 // Pages are split into their own chunks so the first load only downloads the
 // page being opened (admin, charts and the 3D coach stay out of the main bundle).
@@ -26,6 +27,23 @@ const AdminDashboard = lazy(() => import("./pages/admin/AdminDashboard"));
 const AdminUsers = lazy(() => import("./pages/admin/users/AdminUsers"));
 const AdminAuditLogs = lazy(() => import("./pages/admin/audit/AdminAuditLogs"));
 const AdminFlags = lazy(() => import("./pages/admin/flags/AdminFlags"));
+
+// Once the first page has loaded, fetch the other main pages (and the 3D coach's
+// three.js chunk) in the background so switching tabs doesn't wait on a download.
+if (typeof window !== "undefined") {
+  const prefetch = () => {
+    import("./pages/Dashboard");
+    import("./pages/Expenses");
+    import("./pages/Habits");
+    import("./pages/PersonaShift");
+    import("./pages/SettingsPage");
+    import("@/components/habits/Coach3D");
+  };
+  window.addEventListener("load", () => {
+    if ("requestIdleCallback" in window) window.requestIdleCallback(prefetch, { timeout: 4000 });
+    else setTimeout(prefetch, 2000);
+  }, { once: true });
+}
 
 const CACHE_MAX_AGE = 1000 * 60 * 60 * 24; // 24 hours
 
@@ -96,6 +114,7 @@ const App = () => (
         <BrowserRouter>
           <AdminAuthProvider>
             <AuthProvider>
+              <AppBackground />
               <Suspense fallback={<PageSpinner />}>
                 <Routes>
                   {/* User routes */}

@@ -139,7 +139,26 @@ function useMinuteTick() {
   return now;
 }
 
+/**
+ * True once the browser is idle after mount. The 3D coach builds a WebGL
+ * renderer and a lighting environment synchronously, which froze the page
+ * switch into Habits; waiting lets the page paint first (the badge shows meanwhile).
+ */
+function useIdleMount() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if ("requestIdleCallback" in window) {
+      const id = window.requestIdleCallback(() => setReady(true), { timeout: 800 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = setTimeout(() => setReady(true), 300);
+    return () => clearTimeout(id);
+  }, []);
+  return ready;
+}
+
 export function HabitDetailPanel({ habit, completions }: Props) {
+  const coachReady = useIdleMount();
   const [viewMonth, setViewMonth] = useState(new Date());
   const [calMode, setCalMode] = useState<"month" | "year">("month");
   const uid = useId().replace(/:/g, "");
@@ -1111,7 +1130,7 @@ export function HabitDetailPanel({ habit, completions }: Props) {
           {/* circle frame; a model's head can pop out over its top edge */}
           <div className="hdp-coach-3d">
             <div className="hdp-coach-3d-stage">
-              <Suspense fallback={<CoachBadge talkKey={talkKey} />}>
+              {!coachReady ? <CoachBadge talkKey={talkKey} /> : <Suspense fallback={<CoachBadge talkKey={talkKey} />}>
                 <Coach3D
                   emotion={coachThinking ? "thinking" : coach.emotion}
                   talkKey={talkKey}
@@ -1120,7 +1139,7 @@ export function HabitDetailPanel({ habit, completions }: Props) {
                   width={96}
                   height={124}
                 />
-              </Suspense>
+              </Suspense>}
             </div>
           </div>
           <span className="hdp-coach-name">Ted Lasso</span>
