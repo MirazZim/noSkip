@@ -15,6 +15,7 @@ import { AppBackground } from "@/components/backgrounds/AppBackground";
 
 // Pages are split into their own chunks so the first load only downloads the
 // page being opened (admin, charts and the 3D coach stay out of the main bundle).
+const AppLayout = lazy(() => import("@/components/AppLayout").then((m) => ({ default: m.AppLayout })));
 const Auth = lazy(() => import("./pages/Auth"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Expenses = lazy(() => import("./pages/Expenses"));
@@ -111,7 +112,8 @@ const App = () => (
       <TooltipProvider>
         <Toaster />
         <Sonner />
-        <BrowserRouter>
+        {/* startTransition: while a page is still loading, keep showing the current one instead of a spinner */}
+        <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <AdminAuthProvider>
             <AuthProvider>
               <AppBackground />
@@ -119,11 +121,14 @@ const App = () => (
                 <Routes>
                   {/* User routes */}
                   <Route path="/auth"     element={<PublicRoute><Auth /></PublicRoute>} />
-                  <Route path="/"        element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-                  <Route path="/expenses" element={<ProtectedRoute><Expenses /></ProtectedRoute>} />
-                  <Route path="/habits"   element={<ProtectedRoute><Habits /></ProtectedRoute>} />
-                  <Route path="/persona"  element={<ProtectedRoute><PersonaShift /></ProtectedRoute>} />
-                  <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
+                  {/* One persistent shell for all signed-in pages; only the page swaps. */}
+                  <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
+                    <Route path="/"         element={<Dashboard />} />
+                    <Route path="/expenses" element={<Expenses />} />
+                    <Route path="/habits"   element={<Habits />} />
+                    <Route path="/persona"  element={<PersonaShift />} />
+                    <Route path="/settings" element={<SettingsPage />} />
+                  </Route>
 
                   {/* Admin routes — completely separate auth */}
                   <Route path="/admin/login" element={<AdminLogin />} />

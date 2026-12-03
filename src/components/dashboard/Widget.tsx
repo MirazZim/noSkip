@@ -22,7 +22,7 @@ export function Widget({
       tabIndex={onClick ? 0 : undefined}
       onKeyDown={onClick ? (e) => { if (e.key === "Enter") onClick(); } : undefined}
       className={cn(
-        "relative flex min-w-0 flex-col overflow-hidden rounded-[22px] border border-foreground/[0.07] bg-card/75 p-4 backdrop-blur-2xl",
+        "relative flex min-w-0 flex-col overflow-hidden rounded-[22px] border border-foreground/[0.07] bg-card/75 p-4 backdrop-blur-lg",
         "shadow-[inset_0_1px_0_hsl(var(--foreground)/0.05),0_10px_30px_-14px_rgba(0,0,0,0.5)]",
         "animate-in fade-in zoom-in-95 fill-mode-both duration-500",
         onClick && "cursor-pointer transition-transform duration-200 hover:scale-[1.015] active:scale-[0.985]",

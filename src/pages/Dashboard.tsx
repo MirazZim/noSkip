@@ -1,7 +1,6 @@
 import { useMemo, useState, useEffect } from "react";
 import { format, parseISO, subDays } from "date-fns";
 import { useNavigate } from "react-router-dom";
-import { AppLayout } from "@/components/AppLayout";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useAuth } from "@/contexts/AuthContext";
 import { useHabits, useHabitCompletions, calculateStreak, longestStreak } from "@/hooks/useHabits";
@@ -132,7 +131,7 @@ export default function Dashboard() {
   const name = getDisplayName(user);
 
   return (
-    <AppLayout>
+    <>
       <style>{`
         @keyframes dshParticle {
           to { transform: translateY(110vh) rotate(720deg); opacity: 0; }
@@ -231,6 +230,6 @@ export default function Dashboard() {
 
         <AIAnalystDialog open={analystOpen} onOpenChange={setAnalystOpen} onGeneratingChange={setAnalystThinking} />
       </div>
-    </AppLayout>
+    </>
   );
 }

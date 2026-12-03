@@ -1,5 +1,6 @@
-import { ReactNode, useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Suspense, useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { AppLoader } from "@/components/AppLoader";
 import { LogOut, LayoutDashboard, Wallet, Target, Compass, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
@@ -37,11 +38,21 @@ const getPillStyle = (fi: number) => {
   return { left: `${center - w / 2}%`, width: `${w}%` };
 };
 
-export function AppLayout({ children, backdrop }: {
-  children: ReactNode;
-  /** Painted behind the whole page, under the content and the glass (e.g. LiquidBackdrop). */
-  backdrop?: ReactNode;
-}) {
+function PageFallback() {
+  return (
+    <div className="flex min-h-[50vh] items-center justify-center">
+      <AppLoader className="text-foreground" />
+    </div>
+  );
+}
+
+/**
+ * The signed-in shell, used as a layout route: it stays mounted across page
+ * switches (navbar, logo canvas, realtime channel, alarms) and only the page
+ * inside <Outlet> changes. A page can paint its own backdrop as a
+ * `fixed inset-0 -z-10` element; `isolate` keeps it above the app background.
+ */
+export function AppLayout() {
   const location = useLocation();
   // Pages with a list + detail split get the full laptop width.
   const isWidePage = location.pathname === "/habits";
@@ -136,9 +147,6 @@ export function AppLayout({ children, backdrop }: {
     // isolate: lets a backdrop sit at z -1 below everything else. No background
     // colour here: the body paints it, so the app-wide spiral (AppBackground) shows through.
     <div className="isolate min-h-screen">
-      {backdrop && (
-        <div aria-hidden className="pointer-events-none fixed inset-0 -z-10">{backdrop}</div>
-      )}
 
       {/* ── Floating navbar ── */}
       <header className="fixed top-4 left-4 right-4 z-50">
@@ -146,7 +154,7 @@ export function AppLayout({ children, backdrop }: {
           className="p-px rounded-2xl"
           style={{ background: "linear-gradient(135deg, hsl(var(--foreground)/0.14), hsl(var(--foreground)/0.03) 50%, hsl(var(--foreground)/0.10))" }}
         >
-          <div className="flex items-center h-[50px] rounded-[15px] overflow-hidden bg-background/80 backdrop-blur-3xl shadow-[0_12px_48px_rgba(0,0,0,0.18)]">
+          <div className="flex items-center h-[50px] rounded-[15px] overflow-hidden bg-background/80 backdrop-blur-xl shadow-[0_12px_48px_rgba(0,0,0,0.18)]">
 
             {/* Logo: left slot on desktop, centered on mobile. One instance, so one WebGL canvas. */}
             <div className="flex flex-1 md:flex-none items-center justify-center h-full md:border-r md:border-foreground/[0.06]">
@@ -242,7 +250,7 @@ export function AppLayout({ children, backdrop }: {
           {/* Glass body */}
           <div
             ref={navBodyRef}
-            className="relative flex items-center justify-around h-[72px] rounded-[39px] overflow-hidden backdrop-blur-3xl"
+            className="relative flex items-center justify-around h-[72px] rounded-[39px] overflow-hidden backdrop-blur-xl"
             style={{
               background: isDragging ? "hsl(var(--background)/0.65)" : "hsl(var(--background)/0.75)",
               boxShadow: isDragging
@@ -309,7 +317,9 @@ export function AppLayout({ children, backdrop }: {
         <div className={cn("mx-auto", isWidePage ? "max-w-7xl" : "max-w-4xl")}>
           <ReviewQueueLauncher />
           <PomodoroAlarm />
-          {children}
+          <Suspense fallback={<PageFallback />}>
+            <Outlet />
+          </Suspense>
         </div>
       </main>
 

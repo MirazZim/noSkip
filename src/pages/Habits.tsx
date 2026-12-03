@@ -16,7 +16,6 @@ import {
   arrayMove,
 } from "@dnd-kit/sortable";
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
-import { AppLayout } from "@/components/AppLayout";
 import { AddHabitDialog } from "@/components/habits/AddHabitDialog";
 import { HabitListItem } from "@/components/habits/HabitListItem";
 import { HabitDetailPanel } from "@/components/habits/HabitDetailPanel";
@@ -148,7 +147,7 @@ export default function Habits() {
   };
 
   return (
-    <AppLayout>
+    <>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap');
         .hp-root { font-family: 'DM Sans', var(--font-sans, sans-serif); }
@@ -349,6 +348,6 @@ export default function Habits() {
           </HabitSheet>
         )}
       </div>
-    </AppLayout>
+    </>
   );
 }

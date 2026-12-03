@@ -2,7 +2,6 @@ import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import {
   format, startOfMonth, isBefore, isAfter, parseISO,
 } from "date-fns";
-import { AppLayout } from "@/components/AppLayout";
 import { MonthPicker } from "@/components/expenses/MonthPicker";
 import { AddExpenseDialog } from "@/components/expenses/AddExpenseDialog";
 import { AddIncomeDialog } from "@/components/expenses/AddIncomeDialog";
@@ -182,7 +181,7 @@ export default function Expenses() {
 
   // ── Loading skeleton ──────────────────────────────────────────────────────
   if (isLoading) return (
-    <AppLayout>
+    <>
       <div className="space-y-5 pb-28 sm:pb-8">
         <div className="flex items-center justify-between">
           <div className="space-y-2">
@@ -200,11 +199,12 @@ export default function Expenses() {
         <Skeleton className="h-40 rounded-2xl" />
       </div>
       <style>{`@keyframes expIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}`}</style>
-    </AppLayout>
+    </>
   );
 
   return (
-    <AppLayout backdrop={<LiquidBackdrop mood="#38bdf8" />}>
+    <>
+      <div aria-hidden className="pointer-events-none fixed inset-0 -z-10"><LiquidBackdrop mood="#38bdf8" /></div>
       <style>{`
         @keyframes expIn {
           from { opacity: 0; transform: translateY(12px); }
@@ -638,7 +638,7 @@ export default function Expenses() {
           </div>
         </div>
       )}
-    </AppLayout>
+    </>
   );
 }
 

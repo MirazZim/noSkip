@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { AppLayout } from "@/components/AppLayout";
 import { LiquidTabs } from "@/components/glass/LiquidTabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
@@ -41,7 +40,7 @@ export default function SettingsPage() {
   };
 
   return (
-    <AppLayout>
+    <>
       <div className="mx-auto max-w-2xl space-y-4">
         <h1 className="sr-only">Settings</h1>
         <ProfileHeader onLogout={handleLogout} />
@@ -67,7 +66,7 @@ export default function SettingsPage() {
           )}
         </div>
       </div>
-    </AppLayout>
+    </>
   );
 }
 

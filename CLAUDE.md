@@ -39,6 +39,8 @@ Frontend reads these from `.env` (Vite `import.meta.env`):
 
 **Query key convention:** `["domain", user?.id]` (e.g. `["habits", user?.id]`). Queries gate on auth with `enabled: !!user`. Reorder mutations are optimistic with snapshot rollback — see `useReorderHabits` as the canonical pattern.
 
+**`AppLayout` is a persistent layout route** (in `App.tsx`), not a per-page wrapper: the navbar, logo canvas, realtime channel and alarms stay mounted across page switches, and pages render into its `<Outlet>`. Pages must not wrap themselves in `AppLayout`. A page that wants its own backdrop renders a `fixed inset-0 -z-10` element (see Expenses). The spiral behind every signed-in page is `components/backgrounds/AppBackground.tsx`, mounted once in `App`.
+
 **Two independent auth systems:**
 - User auth: `AuthContext` (`useAuth()`) wraps Supabase Auth (email/password), persisted in `localStorage`. Routes are guarded by `ProtectedRoute`/`PublicRoute` in `App.tsx`.
 - Admin auth: `AdminAuthContext` (`useAdminAuth()`) is completely separate — a custom token from the `admin-login` edge function stored in `sessionStorage`, guarded by `AdminProtectedRoute`. Roles: `super_admin` / `support_agent`. Admin pages are under `src/pages/admin/`.

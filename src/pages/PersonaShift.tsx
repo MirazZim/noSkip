@@ -15,7 +15,6 @@ import {
   arrayMove,
 } from "@dnd-kit/sortable";
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
-import { AppLayout } from "@/components/AppLayout";
 import { AddPersonaRuleDialog } from "@/components/persona/AddPersonaRuleDialog";
 import { PersonaRuleListItem } from "@/components/persona/PersonaRuleListItem";
 import { PersonaDetailPanel } from "@/components/persona/PersonaDetailPanel";
@@ -103,7 +102,7 @@ export default function PersonaShift() {
   };
 
   return (
-    <AppLayout>
+    <>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap');
         .psp-root { font-family: 'DM Sans', var(--font-sans, sans-serif); }
@@ -310,6 +309,6 @@ export default function PersonaShift() {
           </>
         )}
       </div>
-    </AppLayout>
+    </>
   );
 }
