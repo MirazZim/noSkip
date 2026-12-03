@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect } from "react";
+import { lazy, Suspense, useMemo, useState, useEffect } from "react";
 import { format, parseISO, subDays } from "date-fns";
 import { useNavigate } from "react-router-dom";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -7,16 +7,31 @@ import { useHabits, useHabitCompletions, calculateStreak, longestStreak } from "
 import { useBudgets, useExpenses, usePrevMonthExpenses } from "@/hooks/useExpenses";
 import { useHabitReminders } from "@/hooks/useHabitReminders";
 import { formatCycleLabel, getCycleRangeForOffset, useCycleConfig, useCycleExpenses } from "@/hooks/useBudgetCycle";
-import { DashboardExpenseCharts } from "@/components/dashboard/DashboardExpenseCharts";
 import { WeeklyCompletionWidget } from "@/components/dashboard/WeeklyCompletionWidget";
 import { LifeScoreCard } from "@/components/dashboard/TodayCards";
 import { SpendingCard } from "@/components/dashboard/SpendingCard";
 import { DayCard } from "@/components/dashboard/SkyWatchCard";
-import { AIAnalystDialog } from "@/components/AIAnalystDialog";
 import { AiOrb } from "@/components/AiOrb";
 import { MAC, SF_STACK } from "@/lib/macColors";
 import { lifeScore } from "@/lib/lifeScore";
 import { getAvatarUrl, getDisplayName, getInitials } from "@/lib/userProfile";
+
+// Split out of the Dashboard chunk: the charts pull in recharts (~360 kB), the
+// bottom row of the page, so the cards above paint without waiting on it.
+const DashboardExpenseCharts = lazy(() =>
+  import("@/components/dashboard/DashboardExpenseCharts").then((m) => ({ default: m.DashboardExpenseCharts })));
+const AIAnalystDialog = lazy(() =>
+  import("@/components/AIAnalystDialog").then((m) => ({ default: m.AIAnalystDialog })));
+
+/** Holds the charts' two full-row slots while recharts loads, so nothing shifts. */
+function ChartsPlaceholder() {
+  return (
+    <>
+      <div className="col-span-2 min-h-[300px] rounded-[22px] border border-foreground/[0.07] bg-card/40" />
+      <div className="col-span-2 min-h-[300px] rounded-[22px] border border-foreground/[0.07] bg-card/40" />
+    </>
+  );
+}
 
 const CONFETTI = [MAC.orange, MAC.green, MAC.blue, MAC.purple, MAC.pink];
 
@@ -111,7 +126,6 @@ export default function Dashboard() {
   // ── AI Analyst modal ──────────────────────────────────────────────────────
   const [analystOpen, setAnalystOpen] = useState(false);
   const [analystThinking, setAnalystThinking] = useState(false);
-
   // ── Confetti ──────────────────────────────────────────────────────────────
   const [particles, setParticles] = useState<{ id: number; x: number; color: string; size: number }[]>([]);
   const [celebrated, setCelebrated] = useState(false);
@@ -217,18 +231,23 @@ export default function Dashboard() {
 
           {/* ── Row 3: expense charts (two medium) ───────────────────────── */}
           {expenses && (
-            <DashboardExpenseCharts
-              expenses={weekExpenses}
-              cycleExpenses={cycleExpenses ?? []}
-              cycleStart={cycleRange.start}
-              cycleEnd={cycleRange.end}
-              cycleLabel={cycleLabel}
-              delay={160}
-            />
+            <Suspense fallback={<ChartsPlaceholder />}>
+              <DashboardExpenseCharts
+                expenses={weekExpenses}
+                cycleExpenses={cycleExpenses ?? []}
+                cycleStart={cycleRange.start}
+                cycleEnd={cycleRange.end}
+                cycleLabel={cycleLabel}
+                delay={160}
+              />
+            </Suspense>
           )}
         </div>
 
-        <AIAnalystDialog open={analystOpen} onOpenChange={setAnalystOpen} onGeneratingChange={setAnalystThinking} />
+        {/* Always mounted (it auto-refreshes stale insights), but in its own chunk */}
+        <Suspense fallback={null}>
+          <AIAnalystDialog open={analystOpen} onOpenChange={setAnalystOpen} onGeneratingChange={setAnalystThinking} />
+        </Suspense>
       </div>
     </>
   );

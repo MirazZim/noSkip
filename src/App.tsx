@@ -29,8 +29,10 @@ const AdminUsers = lazy(() => import("./pages/admin/users/AdminUsers"));
 const AdminAuditLogs = lazy(() => import("./pages/admin/audit/AdminAuditLogs"));
 const AdminFlags = lazy(() => import("./pages/admin/flags/AdminFlags"));
 
-// Once the first page has loaded, fetch the other main pages (and the 3D coach's
-// three.js chunk) in the background so switching tabs doesn't wait on a download.
+// A few seconds after load, fetch the other main pages in the background so
+// switching tabs doesn't wait on a download. import() also runs each module, so
+// this waits until startup has settled, and leaves out the 3D coach: evaluating
+// three.js blocks the main thread, and Habits loads it itself after painting.
 if (typeof window !== "undefined") {
   const prefetch = () => {
     import("./pages/Dashboard");
@@ -38,11 +40,12 @@ if (typeof window !== "undefined") {
     import("./pages/Habits");
     import("./pages/PersonaShift");
     import("./pages/SettingsPage");
-    import("@/components/habits/Coach3D");
   };
   window.addEventListener("load", () => {
-    if ("requestIdleCallback" in window) window.requestIdleCallback(prefetch, { timeout: 4000 });
-    else setTimeout(prefetch, 2000);
+    setTimeout(() => {
+      if ("requestIdleCallback" in window) window.requestIdleCallback(prefetch, { timeout: 3000 });
+      else prefetch();
+    }, 3000);
   }, { once: true });
 }
 
@@ -112,8 +115,9 @@ const App = () => (
       <TooltipProvider>
         <Toaster />
         <Sonner />
-        {/* startTransition: while a page is still loading, keep showing the current one instead of a spinner */}
-        <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        {/* No v7_startTransition: as a transition, a heavy page (Habits) kept restarting
+            under the Dashboard's per-second clock updates and the switch stalled for seconds. */}
+        <BrowserRouter future={{ v7_relativeSplatPath: true }}>
           <AdminAuthProvider>
             <AuthProvider>
               <AppBackground />
